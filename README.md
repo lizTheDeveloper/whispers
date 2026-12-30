@@ -81,6 +81,13 @@ Whispers inside a "web cabinet": campus loads `/whispers/?cabinet=campus` in an 
   `src/server/campus-pass.ts`; set `CAMPUS_PASS_PUBLIC_KEY` (base64 SPKI DER) to override it.
   The pass is never logged or stored — only its `jti` is logged.
 
+## Visit counts
+
+`src/client/analytics.ts` counts visits in the studio's self-hosted Umami: the page view, `game_loaded`,
+`session_started {role, resumed}`, `game_start`, `scene_completed {scene}`, `game_completed`, `support_clicked` and
+`session_milestone {seconds}`. Whispers, chat, names, game names and join codes are never sent, and the address bar isn't
+either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children.
+
 ## Running locally
 
 ```bash

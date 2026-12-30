@@ -8,6 +8,7 @@ import { getStoredSession, saveSession, removeSession, parseRoute, setRoute } fr
 import { renderKey, screenFor } from './render-key.js';
 import { trackContentRating } from './content-rating.js';
 import { CampusCabinet, setActiveCabinet } from './campus-cabinet.js';
+import { startAnalytics, trackOnce } from './analytics.js';
 import type { GamePhase, TableRole } from '../shared/types.js';
 
 const root = document.getElementById('app')!;
@@ -23,6 +24,8 @@ if (cabinet.active) {
   });
   cabinet.start();
 }
+// Visit counts. Only roles, phases and scene numbers: see analytics.ts.
+startAnalytics({ campus: cabinet.active ? 1 : 0 });
 // Round 20: the table's rating, remembered for whichever view mounts next.
 trackContentRating(ws);
 
@@ -37,6 +40,10 @@ let currentView: string | null = null;
 // below, which keep it in step.
 let mountedScreen: string | null = null;
 let isOwner = false;
+// True while a saved seat is being taken up again, so it isn't counted as a new one.
+let resuming = false;
+// The phase the seat was already in when it joined: the server repeats it after a rejoin.
+let phaseAtJoin: GamePhase | null = null;
 let hostTableRole: TableRole | null = null;
 // The seat's own character, learned from the server (room-joined carries it
 // on join/rejoin; approval sets it mid-session). game-view needs it to know
@@ -90,6 +97,8 @@ ws.on('room-joined', (msg) => {
     lastSeen: Date.now(),
   });
   setRoute({ view: msg.isOwner ? 'dm' : 'play', joinCode: msg.joinCode });
+  phaseAtJoin = msg.phase;
+  trackOnce('session_started', { role: msg.isOwner ? 'host' : 'player', resumed: resuming ? 1 : 0 });
   renderFor(msg.joinCode, msg.campaignId, msg.isOwner, msg.tableRole, msg.phase, msg.gameName);
 });
 
@@ -102,6 +111,10 @@ ws.on('character-validated', (msg) => {
 
 ws.on('phase-change', (msg) => {
   if (msg.type !== 'phase-change') return;
+  if (msg.phase !== phaseAtJoin) {
+    if (msg.phase === 'playing') trackOnce('game_start');
+    if (msg.phase === 'ended') trackOnce('game_completed');
+  }
   // currentView's format is fixed by renderKey: `${dm|play}:${tableRole}:${joinCode}:${phase}`.
   const parts = currentView?.split(':') ?? [];
   const joinCode = parts[2];
@@ -129,6 +142,10 @@ ws.on('phase-change', (msg) => {
   }
 });
 
+ws.on('scene-end', (msg) => {
+  if (msg.type === 'scene-end') trackOnce('scene_completed', { scene: msg.sceneNumber });
+});
+
 ws.on('character-revoked', (msg) => {
   // The server clears the seat's DB binding on revoke, so whispers would
   // start coming back rejected — unbind here too and the whisper box stops
@@ -146,6 +163,7 @@ ws.on('error', (msg) => {
     setRoute({ view: 'lobby' });
     currentView = null;
     mountedScreen = null;
+    resuming = false;
     renderLobby(root, ws);
   }
 });
@@ -163,6 +181,7 @@ async function init() {
   if (stored) {
     root.innerHTML = `<div class="lobby"><h1>Whispers</h1><p class="subtitle" id="rejoin-subtitle"></p></div>`;
     (root.querySelector('#rejoin-subtitle') as HTMLElement).textContent = `Rejoining ${stored.gameName}…`;
+    resuming = true;
     ws.setSession(stored.joinCode, stored.sessionToken);
     ws.send({ type: 'rejoin', joinCode: stored.joinCode, sessionToken: stored.sessionToken });
     return;
