@@ -1,4 +1,5 @@
 import { WsClient } from './ws-client.js';
+import { connectFirst } from './connecting.js';
 import { renderLobby } from './lobby.js';
 import { renderCharacterCreator } from './character-creator.js';
 import { renderGameView } from './game-view.js';
@@ -169,7 +170,7 @@ ws.on('error', (msg) => {
 });
 
 async function init() {
-  await ws.connect();
+  await connectFirst(root, ws);
 
   const route = parseRoute();
   if (route.view === 'lobby') {
