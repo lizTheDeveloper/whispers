@@ -87,6 +87,9 @@ h1, h2, h3 {
 .support-links a.support-secondary { color: var(--text-dim); }
 .support-sep { margin: 0 0.4rem; }
 
+/* Classroom and kids pages: what is sent where, above the create and join panels. */
+.mode-notice { margin: 0 0 1.5rem; line-height: 1.5; color: var(--text); }
+
 .ws-status {
   text-align: center;
   font-size: 0.8rem;

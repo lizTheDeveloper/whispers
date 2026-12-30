@@ -334,6 +334,11 @@ export function migrate(db: Database.Database): void {
   if (!colNames.has('content_rating')) {
     db.exec('ALTER TABLE campaigns ADD COLUMN content_rating TEXT');
   }
+  // The classroom or kids link a table was started from (folkfork-mode.ts).
+  // NULL: a normal table. It never changes: it holds the rating down.
+  if (!colNames.has('folkfork_mode')) {
+    db.exec('ALTER TABLE campaigns ADD COLUMN folkfork_mode TEXT');
+  }
 
   // The interview's sheet-so-far: every field the player has stated, kept
   // across turns. `definition` stays the finished sheet only, since it is what

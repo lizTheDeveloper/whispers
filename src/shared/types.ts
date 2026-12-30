@@ -11,6 +11,8 @@ export interface Campaign {
   dmCustomPrompt: string | null;
   phase: GamePhase;
   hostTableRole: TableRole | null;
+  /** The classroom or kids link it was started from (folkfork-mode.ts); null for a normal table. */
+  folkforkMode: import('./folkfork-mode.js').TableMode | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -1,3 +1,5 @@
+import { folkforkMode } from './folkfork-mode.js';
+
 /**
  * Web cabinets: Whispers framed inside campus.themultiverse.school. Active
  * only when the page is in a frame AND its URL has `?cabinet=campus`;
@@ -32,6 +34,7 @@ export function campusPassUrl(origin: string, base: string = APP_BASE): string |
 }
 
 export function isCabinetMode(win: Window = window): boolean {
+  if (folkforkMode()) return false; // a classroom or kids page signs nobody in
   let framed: boolean;
   try { framed = win.self !== win.top; } catch { framed = true; }
   if (!framed) return false;

@@ -68,6 +68,8 @@ export type ReplayEntry =
 export type ServerMessage =
   // Web cabinets: the campusIdentity sent with create/join/rejoin is unknown or expired (play goes on anonymously).
   | { type: 'campus-identity'; status: 'unknown' }
+  // The code belongs to a classroom or kids table and this page is the normal one: open the table's own page.
+  | { type: 'open-in-mode'; mode: import('./folkfork-mode.js').TableMode; joinCode: string }
   | { type: 'room-joined'; campaignId: string; joinCode: string; isOwner: boolean; tableRole: import('./types.js').TableRole | null; sessionToken: string; gameName: string; playerName: string; phase: GamePhase; characterId: string | null }
   | { type: 'lobby-state'; players: string[]; setupChat: Array<{ role: string; content: string }>; dmReady: boolean; approvedCount: number; phase: GamePhase; influences: string[]; hostTableRole: import('./types.js').TableRole | null; readiness: import('./types.js').WorldReadiness }
   | { type: 'room-state'; state: import('./types.js').RoomState }

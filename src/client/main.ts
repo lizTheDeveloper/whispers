@@ -154,6 +154,11 @@ ws.on('character-revoked', (msg) => {
   myCharacterId = null;
 });
 
+ws.on('open-in-mode', (msg) => {
+  if (msg.type !== 'open-in-mode') return;
+  location.replace(`${location.pathname}?mode=${msg.mode}#/play/${msg.joinCode}`);
+});
+
 ws.on('error', (msg) => {
   if (msg.type !== 'error') return;
   // A dead session token means the game is gone; stop offering it.

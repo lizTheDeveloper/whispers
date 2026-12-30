@@ -1,6 +1,9 @@
 import type { WsClient } from './ws-client.js';
 import { loadSessions, removeSession, type StoredSession } from './session-store.js';
 import { getActiveCabinet, type CampusCabinet } from './campus-cabinet.js';
+import { SUPPORT_LINKS } from './support-links.js';
+import { AI_NOTICE, folkforkMode } from './folkfork-mode.js';
+import { MODE_PRESETS, MODE_SYSTEM, modeScenarios, type TableMode } from '../shared/folkfork-mode.js';
 
 // Web cabinets: the join form's name field starts as the campus screen name
 // (whenever it arrives), until the player types their own.
@@ -35,7 +38,7 @@ function renderYourGames(container: HTMLElement): void {
 
   const hint = document.createElement('p');
   hint.className = 'paste-hint';
-  hint.textContent = 'Saved on this browser. Resume where you left off.';
+  hint.textContent = folkforkMode() ? 'Open in this tab. Resume where you left off.' : 'Saved on this browser. Resume where you left off.';
   container.appendChild(hint);
 
   const list = document.createElement('ul');
@@ -73,6 +76,20 @@ function renderYourGames(container: HTMLElement): void {
     list.appendChild(li);
   }
   container.appendChild(list);
+}
+
+/** The lobby of a classroom or kids page: what is sent where, a name that isn't a full one, and only what suits. */
+function applyMode(root: HTMLElement, mode: TableMode): void {
+  const notice = document.createElement('p');
+  notice.className = 'panel mode-notice';
+  notice.textContent = AI_NOTICE;
+  root.querySelector('.lobby-panels')!.before(notice);
+  root.querySelectorAll('[data-real-money]').forEach(el => el.remove()); // absent from the classroom build already
+  (root.querySelector('#player-name') as HTMLInputElement).placeholder = 'First name or nickname, not your full name';
+  const keep = (id: string, values: string[]) => root.querySelectorAll<HTMLOptionElement>(`${id} option`).forEach(o => { if (!values.includes(o.value)) o.remove(); });
+  keep('#dm-preset', MODE_PRESETS);
+  keep('#system-id', [MODE_SYSTEM]);
+  keep('#scenario-id', ['', ...modeScenarios(mode)]);
 }
 
 export function renderLobby(root: HTMLElement, ws: WsClient, prefillJoinCode?: string): void {
@@ -115,16 +132,14 @@ export function renderLobby(root: HTMLElement, ws: WsClient, prefillJoinCode?: s
           <button id="join-btn">Join</button>
         </div>
       </div>
-
-      <p class="support-links" data-real-money>
-        <a href="https://buy.stripe.com/3cI14m0sy3rZf418Cd6c00s" target="_blank" rel="noopener" data-support="stripe">Support $20+</a>
-        <span class="support-sep">·</span>
-        <a href="https://www.patreon.com/lizthedeveloper" target="_blank" rel="noopener" class="support-secondary" data-support="patreon">or any amount on Patreon</a>
-      </p>
+${SUPPORT_LINKS}
     </div>
   `;
 
   renderYourGames(root.querySelector('#your-games') as HTMLElement);
+
+  const mode = folkforkMode();
+  if (mode) applyMode(root, mode);
 
   const cabinet = getActiveCabinet();
   if (cabinet?.active) {

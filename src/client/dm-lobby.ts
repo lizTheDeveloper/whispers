@@ -5,6 +5,7 @@ import type { GamePhase, TableRole, WorldReadiness, WorldSeed, WorldSeedItem, Wo
 import { appendMarkdown } from './markdown.js';
 import { wantsNoSpoilers } from '../shared/spoilers.js';
 import { mountRatingControl } from './content-rating.js';
+import { folkforkMode } from './folkfork-mode.js';
 
 /** Mirrors MIN_INFLUENCES in src/server/world-readiness.ts — display only, the server owns the actual gate. */
 const MIN_INFLUENCES = 3;
@@ -63,7 +64,7 @@ export function renderDmLobby(root: HTMLElement, ws: WsClient, joinCode: string,
 
         <div class="sidebar-section">
           <h3>Your DM Link</h3>
-          <p class="paste-hint">Bookmark this — it brings you back to this chair.</p>
+          <p class="paste-hint" id="dm-link-hint">Bookmark this — it brings you back to this chair.</p>
           <input type="text" id="dm-link" class="link-field" readonly />
           <button id="copy-dm-link" class="ghost-btn">Copy DM link</button>
         </div>
@@ -97,6 +98,11 @@ export function renderDmLobby(root: HTMLElement, ws: WsClient, joinCode: string,
   const chatSend = root.querySelector('#dm-chat-send') as HTMLButtonElement;
   const fileInput = root.querySelector('#material-upload') as HTMLInputElement;
   const uploadStatus = root.querySelector('#upload-status') as HTMLElement;
+  if (folkforkMode()) {
+    // The server takes no files at these tables, and the seat lives in this tab (session-store.ts).
+    root.querySelector('.upload-btn')!.remove();
+    root.querySelector('#dm-link-hint')!.textContent = 'Keep this tab open: only this tab can come back to this chair.';
+  }
   const playerList = root.querySelector('#player-list') as HTMLUListElement;
   const submissions = root.querySelector('#character-submissions') as HTMLElement;
   const startBtn = root.querySelector('#start-game-btn') as HTMLButtonElement;

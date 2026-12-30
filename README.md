@@ -86,7 +86,35 @@ Whispers inside a "web cabinet": campus loads `/whispers/?cabinet=campus` in an 
 `src/client/analytics.ts` counts visits in the studio's self-hosted Umami: the page view, `game_loaded`,
 `session_started {role, resumed}`, `game_start`, `scene_completed {scene}`, `game_completed`, `support_clicked` and
 `session_milestone {seconds}`. Whispers, chat, names, game names and join codes are never sent, and the address bar isn't
-either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children.
+either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children. The
+classroom and kids pages don't have it at all.
+
+## Classroom and kids links
+
+Links for teachers and parents. The server decides from the query; the normal game is unchanged.
+
+| Link | What it gives |
+|---|---|
+| `?mode=classroom`, `?mode=kids` (or `?classroom=true`, `?kids=1`) | A page saying Whispers isn't in this list. Those lists have no AI games. |
+| `?mode=classroom-ai` | Whispers, rated Storybook at most (the host may pick Gentle; a child character makes it Gentle). |
+| `?mode=kids-ai` | Whispers, rated Gentle, always. |
+
+- **The page** is a build of its own (`vite build --mode classroom`, in `dist/client-classroom`) with no visit counts and no
+  support links in its files. It goes out with `X-Folkfork-Mode`, `no-referrer`, `no-store`, and a Content-Security-Policy
+  that allows only its own files and the game's socket. There is no campus sign-in, and seats are kept in the tab
+  (`sessionStorage`), not on the computer.
+- **The table** keeps its mode on its row (`campaigns.folkfork_mode`). The rating ceiling is applied where a rating is stored
+  and where it is read (`src/server/content-rating.ts`), so no setting, chat message or rejoin gets past it. A table is only
+  played from the kind of link it was started from: a mode link refuses a normal table's code, and a normal page that is given
+  a classroom code is sent to the table's own page.
+- **Left out:** scene pictures, file uploads, hand-written DM instructions, The Trickster, D&D 5e, and the scenarios about
+  murder, war or (for kids) any of the four.
+- **Deleted:** every row of the table 15 minutes after the story ends, or after 24 hours with nothing happening
+  (`src/server/folkfork-mode.ts`). Not covered: the child-safety records, database backups, and whatever the LLM proxy and the
+  provider behind it keep.
+- **Logs:** only the `[tag]` of a line is written for these tables, because the server's log quotes players and the story.
+
+In development Vite serves the normal page whatever the link says; use `npm run build && npm start` to see these.
 
 ## Running locally
 

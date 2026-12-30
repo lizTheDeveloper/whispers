@@ -1,4 +1,5 @@
 import type { ClientMessage, ServerMessage } from '../shared/protocol.js';
+import { folkforkMode } from './folkfork-mode.js';
 
 /** Web cabinets: the campus identity rides on create, join and rejoin (only). */
 export function withCampusIdentity(msg: ClientMessage, identity: string | null): ClientMessage {
@@ -50,7 +51,8 @@ export class WsClient {
     return new Promise((resolve, reject) => {
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
       const base = location.pathname.replace(/\/+$/, '');
-      this.ws = new WebSocket(`${proto}//${location.host}${base}/ws`);
+      const mode = folkforkMode();
+      this.ws = new WebSocket(`${proto}//${location.host}${base}/ws${mode ? `?mode=${mode}` : ''}`);
       this.ws.onopen = () => {
         this.reconnectDelay = 1000;
         this.notifyStatus(true);
