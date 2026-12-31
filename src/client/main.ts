@@ -1,3 +1,4 @@
+import { reportPageError } from './errors.js'; // first, so it hears everything after it
 import { WsClient } from './ws-client.js';
 import { connectFirst } from './connecting.js';
 import { renderLobby } from './lobby.js';
@@ -6,10 +7,12 @@ import { renderGameView } from './game-view.js';
 import { renderDmLobby } from './dm-lobby.js';
 import { renderWaitingRoom } from './waiting-room.js';
 import { getStoredSession, saveSession, removeSession, parseRoute, setRoute } from './session-store.js';
-import { renderKey, screenFor } from './render-key.js';
+import { renderKey, screenFor, screenName } from './render-key.js';
 import { trackContentRating } from './content-rating.js';
 import { CampusCabinet, setActiveCabinet } from './campus-cabinet.js';
-import { startAnalytics, trackOnce } from './analytics.js';
+import { startAnalytics, track, trackOnce, knownChild } from './analytics.js';
+import { mountBugReport } from './folkfork-bug-report.js';
+import { VERSION } from '../shared/version.js';
 import type { GamePhase, TableRole } from '../shared/types.js';
 
 const root = document.getElementById('app')!;
@@ -193,4 +196,16 @@ async function init() {
   renderLobby(root, ws, route.joinCode);
 }
 
-init().catch(console.error);
+// "Report a bug", in the footer of every screen. Only the screen's fixed name goes along: mountedScreen
+// also holds the join code, and the address bar does too.
+const bug = mountBugReport({
+  game: 'whispers',
+  version: VERSION,
+  screen: () => screenName(mountedScreen),
+  allowed: () => !knownChild(),
+  note: 'If you quote the story, leave out names and join codes.',
+  onSent: (kind) => track('bug_reported', { kind }),
+});
+document.getElementById('site-footer')?.toggleAttribute('hidden', !bug.available());
+
+init().catch((e) => { console.error(e); reportPageError(e); });

@@ -1,3 +1,4 @@
+import { reportServerError } from './errors.js';
 import express from 'express';
 import { createServer } from 'node:http';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -68,9 +69,11 @@ const EMPTY_TABLE_PAUSE_MS = parseInt(process.env.EMPTY_TABLE_PAUSE_MS ?? '15000
 
 process.on('uncaughtException', (err) => {
   console.error('[server] Uncaught exception — game state may be inconsistent:', err.stack ?? err.message);
+  reportServerError('uncaught', err);
 });
 process.on('unhandledRejection', (reason) => {
   console.error('[server] Unhandled rejection:', reason instanceof Error ? reason.stack : reason);
+  reportServerError('unhandled rejection', reason);
 });
 
 const app = express();
@@ -244,6 +247,7 @@ app.post('/api/campaigns/:id/materials', express.raw({ type: '*/*', limit: '10mb
     res.json(material);
   } catch (err) {
     console.error('[materials] Ingestion failed:', err);
+    reportServerError('materials', err);
     res.status(500).json({ error: 'Failed to process file' });
   }
 });
@@ -253,6 +257,13 @@ if (existsSync(clientDir)) {
   app.use(express.static(clientDir));
   app.get('{*path}', (_req, res) => { res.sendFile(join(clientDir, 'index.html')); });
 }
+
+// Whatever a route throws still gets Express's own answer; the studio hears about it too.
+app.use((err: unknown, _req: express.Request, _res: express.Response, next: express.NextFunction) => {
+  const status = (err as { status?: number } | null)?.status ?? 500;
+  if (status >= 500) reportServerError('http', err);
+  next(err);
+});
 
 const server = createServer(app);
 // maxPayload: the largest real message (an accepted world seed, a character
@@ -360,7 +371,7 @@ function resumeGame(jc: string, campaign: import('../shared/types.js').Campaign,
   gameLoops.set(jc, rebuilt);
   broadcast(jc, { type: 'game-paused', paused: false, reason: null, by });
   console.log(`[server] Rebuilt the game loop for room ${jc} from its checkpoint on resume`);
-  rebuilt.start().catch(e => console.error('Game loop error:', e));
+  rebuilt.start().catch(e => { console.error('Game loop error:', e); reportServerError('game loop', e); });
 }
 
 function pendingReviewMsg(p: PendingCharacterRow): ServerMessage {
@@ -401,7 +412,7 @@ function openNegotiation(
     campaign.id, campaign.dmPreset, joinCode,
   );
   negotiations.set(pending.id, negotiation);
-  negotiation.open().catch(e => console.error('[negotiation] open failed:', e));
+  negotiation.open().catch(e => { console.error('[negotiation] open failed:', e); reportServerError('negotiation', e); });
 }
 
 // Sane upper bounds on free-text fields the client controls. This is not the
@@ -763,6 +774,7 @@ async function sendWorldIntroduction(ws: WebSocket, campaign: import('../shared/
     send(ws, { type: 'world-introduction', text });
   } catch (e) {
     console.error('[world-introduction] failed:', e);
+    reportServerError('world introduction', e);
   }
 }
 
@@ -897,7 +909,7 @@ wss.on('connection', (ws, req) => {
             saveSetupChat(db, campaignId, currentPlayer.setupChat);
           }
           send(ws, { type: 'dm-chat-reply', text: reply.reply, done: false });
-        }).catch(e => console.error('[dm-setup] greeting failed:', e));
+        }).catch(e => { console.error('[dm-setup] greeting failed:', e); reportServerError('dm setup', e); });
       }
     }
 
@@ -1190,6 +1202,7 @@ wss.on('connection', (ws, req) => {
         validation = await dm.validateCharacter(msg.definition, campaign.systemId, { gentlePeril: ratingPolicy(currentTableRating(db, campaign.id).rating).gentleRegister, premise });
       } catch (e) {
         console.error('[submit-character] validation failed:', e);
+        reportServerError('submit character', e);
         send(ws, { type: 'character-validated', characterId: charId, approved: false, feedback: 'Character validation failed — please try again.' });
         return;
       }
@@ -1535,6 +1548,7 @@ wss.on('connection', (ws, req) => {
           })
           .catch(e => {
             console.error('[revoke-character] failed while ending an emptied game loop:', e);
+            reportServerError('revoke character', e);
             gameLoops.delete(jc);
           });
       }
@@ -1606,7 +1620,7 @@ wss.on('connection', (ws, req) => {
       const sender = negotiation.isParticipant(ws);
       if (!sender) return;
       negotiation.handleMessage(sender, currentPlayer.playerName, msg.text)
-        .catch(e => console.error('[negotiation] message handling failed:', e));
+        .catch(e => { console.error('[negotiation] message handling failed:', e); reportServerError('negotiation', e); });
     }
 
     if (msg.type === 'char-chat' && currentJoinCode && currentPlayer?.sessionToken) {
@@ -1749,6 +1763,7 @@ wss.on('connection', (ws, req) => {
         }
       } catch (e) {
         console.error('[char-chat] error:', e);
+        reportServerError('character chat', e);
         send(ws, { type: 'char-chat-reply', text: 'I had trouble following that — could you say it another way?', definition: null });
       }
     }
@@ -1930,6 +1945,7 @@ wss.on('connection', (ws, req) => {
         else announceRatingIfChanged(currentJoinCode, after.id);
       } catch (e) {
         console.error('[dm-chat] error:', e);
+        reportServerError('dm chat', e);
         currentPlayer.setupChat.pop();
         send(ws, { type: 'dm-chat-reply', text: 'Sorry, I lost my train of thought. Could you repeat that?', done: false });
         return;
@@ -1974,6 +1990,7 @@ wss.on('connection', (ws, req) => {
           sendReadiness(ws, joinRoom(db, currentJoinCode)!);
         } catch (e) {
           console.error('[dm-chat] draft failed:', e);
+          reportServerError('world draft', e);
           send(ws, { type: 'error', message: editRequest
             ? 'The DM could not redraft the world with that change, so the card is unchanged. Try again.'
             : 'The DM replied, but could not draft a world yet. Try again.' });
@@ -2060,6 +2077,7 @@ wss.on('connection', (ws, req) => {
         }
       } catch (e) {
         console.error('[accept-world-seed] failed:', e);
+        reportServerError('accept world', e);
         send(ws, { type: 'error', message: 'Could not open the table with that world. Try again.' });
       }
     }
@@ -2104,6 +2122,7 @@ wss.on('connection', (ws, req) => {
         sendReadiness(ws, joinRoom(db, currentJoinCode)!);
       } catch (e) {
         console.error('[regenerate-world-seed] failed:', e);
+        reportServerError('redraft world', e);
         send(ws, { type: 'error', message: 'The DM could not redraft the world. Try again.' });
       }
     }
@@ -2146,7 +2165,7 @@ wss.on('connection', (ws, req) => {
         (characterId, m) => sendToCharacterOwner(jc, campaign.id, characterId, m),
       );
       gameLoops.set(jc, gameLoop);
-      gameLoop.start().catch(e => console.error('Game loop error:', e));
+      gameLoop.start().catch(e => { console.error('Game loop error:', e); reportServerError('game loop', e); });
     }
 
     if (msg.type === 'whisper' && currentJoinCode && currentPlayer) {
@@ -2253,6 +2272,7 @@ wss.on('connection', (ws, req) => {
         epilogueLoop.restoreForEpilogue();
         epilogueLoop.endGame().catch(e => {
           console.error('[server] endGame (no live loop) failed:', e);
+          reportServerError('end game', e);
           broadcast(jc, { type: 'phase-change', phase: 'ended' });
         });
       } else if (loop) {
@@ -2260,6 +2280,7 @@ wss.on('connection', (ws, req) => {
           gameLoops.delete(jc);
         }).catch(e => {
           console.error('[server] endGame failed:', e);
+          reportServerError('end game', e);
           broadcast(jc, { type: 'phase-change', phase: 'ended' });
           gameLoops.delete(jc);
         });

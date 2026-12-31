@@ -88,6 +88,19 @@ Whispers inside a "web cabinet": campus loads `/whispers/?cabinet=campus` in an 
 `session_milestone {seconds}`. Whispers, chat, names, game names and join codes are never sent, and the address bar isn't
 either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children.
 
+## Bug and error reports
+
+- **Report a bug** is in the footer of every screen (`src/client/folkfork-bug-report.js`). It goes to the studio's feedback
+  service as `whispers`: the player's words, the kind of bug, the screen's fixed name (`screenName` in `render-key.ts`) and the
+  version. Never a name or a join code.
+- **Errors**, from the page and from this server, go to the game's own GlitchTip project once its address is in `ERRORS_DSN`
+  (`src/shared/errors-dsn.ts`). It is empty until that project exists, so nothing is sent now. Error messages can quote
+  players and the story, so `src/shared/error-without-words.ts` drops every message but a few fixed ones; what goes is the
+  kind of error and the places in our code. Report a caught server error with `reportServerError('a fixed label', e)`.
+- Both are off in classroom and kids mode and for known children. The server reports only in production, and at most five
+  errors for each start.
+- `folkfork-*.js` are copies of the studio's game kit. Change them in `multiverse_games/shared/game-kit`.
+
 ## Running locally
 
 ```bash

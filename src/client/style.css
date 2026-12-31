@@ -56,6 +56,21 @@ h1, h2, h3 {
   to   { opacity: 1; transform: translateY(0); }
 }
 
+/* ─── Footer and the bug report form (folkfork-bug-report.js) ─── */
+
+.ff-bug .ff-x { padding: 0; }
+.site-footer { text-align: center; padding: 0 2rem 2rem; }
+.site-footer .ghost-btn { min-height: 44px; margin: 0; color: #a3a3c2; }
+.ff-bug {
+  --ff-bug-bg: var(--surface);
+  --ff-bug-text: var(--text);
+  --ff-bug-line: #55557a;
+  --ff-bug-accent: var(--ember);
+  --ff-bug-on-accent: var(--void-deep);
+  --ff-bug-field: var(--void-deep);
+  --ff-bug-font: Georgia, 'Times New Roman', serif;
+}
+
 /* ─── Lobby ─── */
 
 .connecting { max-width: 32rem; margin: 0 auto; text-align: center; line-height: 1.6; }
