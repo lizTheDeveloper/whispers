@@ -1,4 +1,4 @@
-// Folkfork game kit 1.0.0. A copy: change it in multiverse_games/shared/game-kit.
+// Folkfork game kit 1.0.1. A copy: change it in multiverse_games/shared/game-kit.
 export function folkforkMode(win?: unknown): string;
 export function scrubMessage(message: unknown): string;
 export function parseStack(stack: unknown): { function: string; filename: string; lineno: number; colno: number; in_app: boolean }[];

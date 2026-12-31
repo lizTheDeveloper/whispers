@@ -1,4 +1,4 @@
-// Folkfork game kit 1.0.0. A copy: change it in multiverse_games/shared/game-kit.
+// Folkfork game kit 1.0.1. A copy: change it in multiverse_games/shared/game-kit.
 // Folkfork error reports: sends a game's crashes to the studio's GlitchTip.
 // Source: multiverse_games/shared/game-kit/folkfork-errors.js. Change it there, then copy it to the games.
 //
@@ -16,10 +16,11 @@ export function folkforkMode(win = globalThis) {
   if (set) return set;
   let q;
   try { q = new URLSearchParams(win.location?.search || ''); } catch { q = new URLSearchParams(); }
-  if (q.get('kids') === 'true') return 'kids';
-  const named = q.get('mode') || '';
+  const on = (name) => /^(true|1)$/i.test(q.get(name) || '');
+  if (on('kids')) return 'kids';
+  const named = (q.get('mode') || '').toLowerCase();
   if (/^(classroom|kids)(-ai)?$/.test(named)) return named;
-  if (q.get('classroom') === 'true') return 'classroom';
+  if (on('classroom')) return 'classroom';
   let cookie = '';
   try { cookie = doc?.cookie || ''; } catch { /* a sandboxed frame has no cookies */ }
   return /(?:^|;\s*)folkfork_mode=((?:classroom|kids)(?:-ai)?)(?:;|$)/.exec(cookie)?.[1] || '';
@@ -27,7 +28,10 @@ export function folkforkMode(win = globalThis) {
 
 const LIVE_HOSTS = ['multiversegames.ai', 'multiversestudios.xyz', 'folkfork.games'];
 const isOurs = (h) => LIVE_HOSTS.some((s) => h === s || h.endsWith(`.${s}`));
-const LIMIT = 5; // reports per page load, so one broken loop can't flood the server
+// So one broken loop can't flood GlitchTip: five reports for a page load, twenty an hour for a server, which runs for weeks.
+const PAGE_LIMIT = 5;
+const SERVER_LIMIT = 20;
+const HOUR = 3600e3;
 
 /** An error's message without anything a player could have typed: quoted text, addresses, long numbers. */
 export function scrubMessage(message) {
@@ -96,10 +100,15 @@ export function startErrorReports({ dsn, game, version = '', allowed = () => tru
   const m = /^(https?):\/\/([0-9a-z]+)@([^/]+)\/(\d+)$/i.exec(dsn || '');
   const inBrowser = !!env.document;
   const seen = new Set();
+  const limit = inBrowser ? PAGE_LIMIT : SERVER_LIMIT;
   let sent = 0;
+  let since = Date.now();
+  let stopped = false;
 
   const may = () => {
-    if (!m || sent >= LIMIT) return false;
+    if (!m || stopped) return false;
+    if (!inBrowser && Date.now() - since >= HOUR) { since = Date.now(); sent = 0; seen.clear(); }
+    if (sent >= limit) return false;
     if (inBrowser) {
       if (folkforkMode(env) || env.navigator?.globalPrivacyControl || env.navigator?.webdriver) return false;
       if (!force && !isOurs(env.location?.hostname || '')) return false;
@@ -155,7 +164,7 @@ export function startErrorReports({ dsn, game, version = '', allowed = () => tru
   const api = {
     report,
     stop() {
-      sent = LIMIT;
+      stopped = true;
       env.removeEventListener?.('error', onError);
       env.removeEventListener?.('unhandledrejection', onRejection);
       if (current === api) current = null;
