@@ -31,7 +31,7 @@ import { softenForChildren } from './narrative-guards.js';
 import { GameLoop, campaignWantsGentlePeril, worldIntroductionAsShown, partyNamesForIntroduction, hostSetupMessages } from './game-loop.js';
 import { gateGentleTone } from './tone-gate.js';
 import { tableRating, setStoredContentRating, withoutUnsetRatingClaims, ratingStatedIn, type TableRating } from './content-rating.js';
-import { ratingPolicy, ratingChangeLine, parseContentRating, type ContentRating } from '../shared/rating.js';
+import { ratingPolicy, ratingChangeLine, ratingLabel, parseContentRating, type ContentRating } from '../shared/rating.js';
 import { guardInterviewReply, neutralSetupNouns, sheetWithNeutralNouns, sheetWithCompanionPronouns, type PronounMember } from './pronoun-consistency.js';
 import { NegotiationRoom } from './negotiation.js';
 import { hasDmAuthority, isWorldAuthor, effectiveTableRole, type TableRole } from './seat.js';
@@ -46,9 +46,13 @@ import type { ClientMessage, ServerMessage } from '../shared/protocol.js';
 import { requestClientIp } from './child-safety/trusted-ip.js';
 import { installLogRedaction } from './child-safety/sink.js';
 import { startOutbox, deliverDue, outboxConfigFromEnv } from './child-safety/outbox.js';
-import { ensureChildSafetyTables, installChildSafetyReporter, runInSafetyScope, recordSeatIp, purgeIpLog, fileFlag, type ContextTurn } from './child-safety/reporter.js';
+import { ensureChildSafetyTables, installChildSafetyReporter, runInSafetyScope, recordSeatIp, purgeIpLog, fileFlag, type ContextTurn, type SafetyScope } from './child-safety/reporter.js';
+import { heldTable, heldTables, holdForReview, mayDeleteByHand, reviewHeldTable } from './child-safety/hold.js';
+import { setKidsRelay } from './agents/llm-client.js';
 import { floorBackstop } from './safety-floor.js';
 import { cabinetFraming } from './framing.js';
+import { modeOf, capRating, isTableMode, ratingCeiling, type TableMode } from '../shared/folkfork-mode.js';
+import { CLASSROOM_ASSETS, campaignMode, createForMode, deleteCampaign, modePages, modeTablesToClear, quietModeTableLogs, relayMark } from './folkfork-mode.js';
 import { verifyCampusPass } from './campus-pass.js';
 import { createCampusIdentity, lookupCampusIdentity, setSessionCampusSub, makeRateLimiter, type CampusIdentity } from './campus-identity.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -96,6 +100,7 @@ app.get('/healthz', (_req, res) => { res.json({ status: 'ok' }); });
 // durable outbox; flagged text is withheld from logs at the call sites and,
 // as a backstop, by a console filter on its exact hashes (sink.ts).
 installLogRedaction();
+quietModeTableLogs(id => campaignMode(getDb(), id));
 ensureChildSafetyTables(getDb());
 installChildSafetyReporter(getDb);
 if (!process.env.VITEST) {
@@ -144,6 +149,30 @@ app.post('/api/internal/child-safety/synthetic', async (req, res) => {
     db.prepare('DELETE FROM campaign_sessions WHERE campaign_id = ?').run(campaignId);
     db.prepare('DELETE FROM campaigns WHERE id = ?').run(campaignId);
   }
+});
+
+// ─── Classroom and kids tables with a safety flag ──────────────────────────
+// Kept until a person has reviewed the flag (child-safety/hold.ts), and the
+// outcome is recorded here. Same token as the hook above. `:id` is the
+// campaign id (the vault's `whispers:<id>`) or the chat id the LLM relay has.
+app.use('/api/internal/child-safety/held', (req, res, next) => {
+  if (!bearerIs(req.headers.authorization, process.env.CHILD_SAFETY_INGEST_TOKEN)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  next();
+});
+app.get('/api/internal/child-safety/held', (_req, res) => { res.json(heldTables(getDb())); });
+app.post('/api/internal/child-safety/held/:id/review', (req, res) => {
+  const outcome = (req.body as { outcome?: unknown } | undefined)?.outcome;
+  if (outcome !== 'dismissed' && outcome !== 'confirmed') { res.status(400).json({ error: 'outcome must be dismissed or confirmed' }); return; }
+  const table = heldTable(getDb(), req.params.id);
+  if (!table) { res.status(404).json({ error: 'not found' }); return; }
+  if (!reviewHeldTable(getDb(), table.campaignId, outcome)) { res.status(409).json({ error: 'already reviewed' }); return; }
+  res.json(heldTable(getDb(), table.campaignId));
+});
+app.delete('/api/internal/child-safety/held/:id', (req, res) => {
+  const table = heldTable(getDb(), req.params.id);
+  if (!table || !mayDeleteByHand(table)) { res.status(409).json({ error: 'only a confirmed table, a year after its review, can be deleted' }); return; }
+  clearModeTable({ id: table.campaignId, joinCode: table.joinCode });
+  res.json({ ok: true });
 });
 
 // ─── Web cabinets: campus launch pass → identity token ─────────────────────
@@ -247,6 +276,12 @@ app.post('/api/campaigns/:id/materials', express.raw({ type: '*/*', limit: '10mb
     res.status(500).json({ error: 'Failed to process file' });
   }
 });
+
+// Classroom and kids links (folkfork-mode.ts), ahead of the normal page.
+const classroomDir = join(__dirname, '..', '..', 'client-classroom');
+const classroomPage = join(classroomDir, 'index.html');
+app.use(modePages(existsSync(classroomPage) ? readFileSync(classroomPage, 'utf-8') : null));
+app.use(`/${CLASSROOM_ASSETS}`, express.static(join(classroomDir, CLASSROOM_ASSETS)));
 
 const clientDir = join(__dirname, '..', '..', 'client');
 if (existsSync(clientDir)) {
@@ -521,8 +556,9 @@ function windowInterviewHistory(transcript: InterviewTurn[]): InterviewTurn[] {
 }
 
 function sendDmSettings(ws: WebSocket, campaign: import('../shared/types.js').Campaign, setupChat: Array<{ role: string; content: string }> = []): void {
-  const uploadToken = randomBytes(32).toString('hex');
-  uploadTokens.set(uploadToken, { campaignId: campaign.id, expires: Date.now() + 4 * 60 * 60 * 1000 });
+  // No token, no upload: a classroom or kids table takes no files.
+  const uploadToken = campaign.folkforkMode ? '' : randomBytes(32).toString('hex');
+  if (uploadToken) uploadTokens.set(uploadToken, { campaignId: campaign.id, expires: Date.now() + 4 * 60 * 60 * 1000 });
   // The DM's drafted direction holds the story's secrets; a host who plays
   // or asked for no spoilers is not sent it (the page never shows it).
   const secretsHidden = spoilerFreeHost(campaign, setupChat);
@@ -666,7 +702,7 @@ function changeContentRating(jc: string, campaign: import('../shared/types.js').
   }
   setStoredContentRating(db, campaign.id, rating);
   const now = currentTableRating(db, campaign.id);
-  const line = ratingChangeLine(rating);
+  const line = ratingChangeLine(now.rating);
   if (campaign.phase === 'playing' || campaign.phase === 'ended') {
     try { appendReplayEntry(db, campaign.id, { type: 'rating-note', text: line }); } catch (e) { console.error('[rating] replay-log append failed:', e); }
   }
@@ -766,7 +802,73 @@ async function sendWorldIntroduction(ws: WebSocket, campaign: import('../shared/
   }
 }
 
+/** When each classroom or kids table was last told that no answer came: once a minute is enough. */
+const toldNoAnswer = new Map<string, number>();
+// Every AI call goes through this (agents/llm-client.ts). No answer: the table
+// gets one plain line, whichever call it was. Refused by the relay's safety
+// scan: the table is held for review and stops, since the flagged words are in
+// everything it would send next.
+setKidsRelay({
+  mark: () => relayMark(getDb()),
+  unanswered: ({ campaignId }, refused) => {
+    const db = getDb();
+    if (refused) holdForReview(db, campaignId);
+    const jc = (db.prepare('SELECT join_code FROM campaigns WHERE id = ?').get(campaignId) as { join_code: string } | undefined)?.join_code;
+    if (!jc) return;
+    if (refused) gameLoops.get(jc)?.pause('host');
+    if (Date.now() - (toldNoAnswer.get(`${jc}:${refused}`) ?? 0) < 60_000) return;
+    toldNoAnswer.set(`${jc}:${refused}`, Date.now());
+    broadcast(jc, { type: 'error', message: refused ? 'The storyteller can’t go on with this story. Please start a new one from your link.' : 'The storyteller can’t answer right now. Please try again in a little while.' });
+  },
+});
+
+/** Rows have been deleted, and what they said may still be in the free space of the database file. */
+let leftovers = false;
+
+/** Drops a classroom or kids table whose time is up: whatever still runs, then every row. */
+function clearModeTable({ id, joinCode: jc }: { id: string; joinCode: string }): void {
+  gameLoops.get(jc)?.stop();
+  gameLoops.delete(jc);
+  for (const [charId, neg] of negotiations) {
+    if (neg.joinCode === jc) { neg.close(); negotiations.delete(charId); }
+  }
+  broadcast(jc, { type: 'error', message: 'This game has been cleared away. Start a new one from your link.' });
+  rooms.delete(jc);
+  lastRatingSent.delete(jc);
+  for (const refused of [true, false]) toldNoAnswer.delete(`${jc}:${refused}`);
+  deleteCampaign(getDb(), id);
+  leftovers = true;
+}
+
+export function clearOldModeTables(now = Date.now()): number {
+  const due = modeTablesToClear(getDb(), now);
+  let cleared = 0;
+  for (const table of due) {
+    try { clearModeTable(table); cleared++; } catch (e) { console.error('[modes] could not clear a table:', e instanceof Error ? e.message : e); }
+  }
+  if (cleared > 0) console.log(`[modes] cleared ${cleared} classroom or kids table(s)`);
+  // Writing the file afresh is what takes the words out of it. The whole server
+  // waits meanwhile, so it is done when nobody is playing.
+  if (leftovers && rooms.size === 0) {
+    try {
+      getDb().exec('VACUUM');
+      getDb().pragma('wal_checkpoint(TRUNCATE)');
+      leftovers = false;
+    } catch (e) { console.error('[modes] could not write the database afresh:', e instanceof Error ? e.message : e); }
+  }
+  return cleared;
+}
+if (!process.env.VITEST) {
+  clearOldModeTables();
+  setInterval(clearOldModeTables, 5 * 60_000).unref();
+}
+
 wss.on('connection', (ws, req) => {
+  // The mode of the page this socket came from. A seat's table always has the
+  // same one (openedFromItsOwnLink). The lists with no AI have no Whispers.
+  const pageMode = modeOf(req.url ?? '');
+  if (pageMode && !isTableMode(pageMode)) { ws.close(1008); return; }
+  const tableMode: TableMode | null = pageMode;
   const db = getDb();
   let currentJoinCode: string | null = null;
   let currentPlayer: ConnectedPlayer | null = null;
@@ -796,14 +898,15 @@ wss.on('connection', (ws, req) => {
     // Everything this message causes runs in this seat's child-safety scope:
     // a floor flag raised while handling it is attributed to this seat, with
     // this request's IP and user agent.
-    return runInSafetyScope({
+    const seatScope: SafetyScope = {
       campaignId: currentCampaignId,
       seatToken: () => currentPlayer?.sessionToken ?? null,
       requestIp: clientIpAddr,
       userAgent,
       context: seatContext,
       where: `${msg?.type ?? 'unknown'} message`,
-    }, async () => {
+    };
+    return runInSafetyScope(seatScope, async () => {
       noteSeatIp(String(msg?.type ?? 'message'));
       // The player's own words are checked for the floor's sexual criterion
       // too (deterministic pass only), in full; a hit is filed with this seat
@@ -820,6 +923,9 @@ wss.on('connection', (ws, req) => {
         await handleMessage(msg);
       } finally {
         noteSeatIp(String(msg?.type ?? 'message'));
+        // The words that opened or joined this table were flagged before it was theirs.
+        const table = seatScope.flaggedWithoutTable ? currentCampaignId() : null;
+        if (table) holdForReview(db, table);
       }
     });
   });
@@ -829,16 +935,31 @@ wss.on('connection', (ws, req) => {
   // goes on anonymously — and the client hears it is unknown so a cabinet
   // can fetch a fresh pass. Never an error, never a block.
   const attachCampusIdentity = (sessionToken: string, token: unknown): CampusIdentity | null => {
-    if (token === undefined || token === null) return null;
+    if (tableMode || token === undefined || token === null) return null;
     const who = lookupCampusIdentity(db, token);
     if (!who) { send(ws, { type: 'campus-identity', status: 'unknown' }); return null; }
     setSessionCampusSub(db, sessionToken, who.sub);
     return who;
   };
 
+  // A table is only played from the kind of link it was started from: a
+  // classroom link never opens a normal table, whatever its rating, and a
+  // normal page is sent on to a classroom table's own page.
+  const openedFromItsOwnLink = (campaign: import('../shared/types.js').Campaign): boolean => {
+    if (campaign.folkforkMode === tableMode) return true;
+    if (campaign.folkforkMode && !tableMode) {
+      send(ws, { type: 'error', message: 'That is a classroom game. Opening its own page…' });
+      send(ws, { type: 'open-in-mode', mode: campaign.folkforkMode, joinCode: campaign.joinCode });
+    } else {
+      send(ws, { type: 'error', message: 'That code is for a game that wasn’t started from this link, so it can’t be opened here. Ask your host for the link to their game.' });
+    }
+    return false;
+  };
+
   const handleMessage = async (msg: ClientMessage): Promise<void> => {
 
     if (msg.type === 'create') {
+      if (tableMode) msg = createForMode(tableMode, msg);
       if (!isValidShortField(msg.name)) {
         send(ws, { type: 'error', message: `Game name must be 1-${MAX_SHORT_FIELD} characters.` });
         return;
@@ -849,6 +970,7 @@ wss.on('connection', (ws, req) => {
         systemId: msg.systemId,
         scenarioId: msg.scenarioId ?? undefined,
         houseRules: msg.houseRules ?? undefined,
+        folkforkMode: tableMode,
       });
       const session = createSession(db, { campaignId, joinCode, playerName: 'Host', isHost: true });
       attachCampusIdentity(session.token, msg.campusIdentity);
@@ -908,6 +1030,7 @@ wss.on('connection', (ws, req) => {
       }
       const campaign = joinRoom(db, msg.joinCode);
       if (!campaign) { send(ws, { type: 'error', message: 'Invalid join code' }); return; }
+      if (!openedFromItsOwnLink(campaign)) return;
       const session = createSession(db, { campaignId: campaign.id, joinCode: msg.joinCode, playerName: msg.playerName, isHost: false });
       attachCampusIdentity(session.token, msg.campusIdentity);
       currentJoinCode = msg.joinCode;
@@ -934,7 +1057,12 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type === 'rejoin') {
       const campaign = joinRoom(db, msg.joinCode);
-      if (!campaign) { send(ws, { type: 'error', message: 'Invalid join code' }); return; }
+      if (!campaign) {
+        // "session is no longer valid" is what takes the page back to its lobby (main.ts).
+        send(ws, { type: 'error', message: tableMode ? 'That game has been cleared away, so your session is no longer valid. Start a new one.' : 'Invalid join code' });
+        return;
+      }
+      if (!openedFromItsOwnLink(campaign)) return;
 
       // A rejoin reclaims an existing seat, so it must prove ownership of that
       // seat. The session token is the only proof there is: the join code is
@@ -1812,7 +1940,7 @@ wss.on('connection', (ws, req) => {
           unmet: setupUnmetForModel(before),
           hostTableRole: campaign.hostTableRole,
           worldDrafted: Boolean(draftedSeed),
-          rating: { rating: ratingBefore.rating, explicit: ratingBefore.explicit },
+          rating: { rating: ratingBefore.rating, explicit: ratingBefore.explicit, mode: tableMode },
         };
         let reply = await dm.setupChat(setupOpts);
         // Round 15 (RZBU7G): at a table whose host asked for gentle peril,
@@ -1873,7 +2001,8 @@ wss.on('connection', (ws, req) => {
         // Round 20: the rating the host asked for — in the model's
         // contentRating, or named outright in the host's own message — is
         // set now; and the reply never claims a rating the table does not have.
-        const askedRating = reply.contentRating ?? ratingStatedIn(msg.text);
+        const wantedRating = reply.contentRating ?? ratingStatedIn(msg.text);
+        const askedRating = wantedRating && capRating(wantedRating, tableMode) === wantedRating ? wantedRating : null;
         let ratingSet: ContentRating | null = null;
         if (askedRating && (askedRating !== ratingBefore.rating || !ratingBefore.explicit)) {
           ratingSet = askedRating;
@@ -2111,6 +2240,7 @@ wss.on('connection', (ws, req) => {
     if (msg.type === 'update-dm-settings' && currentJoinCode && isWorldAuthor(currentPlayer)) {
       const campaign = joinRoom(db, currentJoinCode);
       if (!campaign) return;
+      if (tableMode) { send(ws, { type: 'error', message: 'The DM’s instructions can’t be written by hand in a classroom or kids game.' }); return; }
       db.prepare("UPDATE campaigns SET dm_instructions = ?, dm_custom_prompt = ?, updated_at = datetime('now') WHERE id = ?")
         .run(msg.dmInstructions, msg.dmCustomPrompt, campaign.id);
     }
@@ -2201,6 +2331,10 @@ wss.on('connection', (ws, req) => {
       }
       const rating = parseContentRating(msg.rating);
       if (!rating) { send(ws, { type: 'error', message: 'That is not a rating this game has.' }); return; }
+      if (capRating(rating, tableMode) !== rating) {
+        send(ws, { type: 'error', message: `This game was started from a classroom or kids link, so its rating stays at ${ratingLabel(ratingCeiling(tableMode))}${tableMode === 'kids-ai' ? '' : ' or gentler'}.` });
+        return;
+      }
       const ratingCampaign = joinRoom(db, currentJoinCode);
       if (!ratingCampaign) return;
       if (ratingCampaign.phase === 'ended') { send(ws, { type: 'error', message: 'The story is over — the rating can no longer change.' }); return; }
@@ -2284,7 +2418,7 @@ wss.on('connection', (ws, req) => {
     if (stillOpen.length > 0) {
       currentPlayer.ws = stillOpen[stillOpen.length - 1]!;
       currentPlayer.older = stillOpen.slice(0, -1);
-      console.log(`[server] "${currentPlayer.playerName}" in room ${currentJoinCode}: the newer tab closed — an older one still open is the seat's live socket again`);
+      console.log(`[server] ${tableMode ? 'A player' : `"${currentPlayer.playerName}"`} in room ${currentJoinCode}: the newer tab closed — an older one still open is the seat's live socket again`);
       return;
     }
     const players = rooms.get(currentJoinCode);

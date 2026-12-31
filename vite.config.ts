@@ -11,12 +11,16 @@ export default defineConfig(({ mode }) => {
   // Deriving the proxy target from the same PORT the server actually reads
   // keeps them from drifting apart again — see .env's PORT and this value.
   const serverPort = env.PORT ?? '3000';
+  // `vite build --mode classroom` makes the page for the classroom and kids
+  // links (src/server/folkfork-mode.ts) in a folder of its own.
+  const classroom = mode === 'classroom';
 
   return {
     root: '.',
     base: '/whispers/',
     build: {
-      outDir: 'dist/client',
+      outDir: classroom ? 'dist/client-classroom' : 'dist/client',
+      assetsDir: classroom ? 'assets-classroom' : 'assets',
       target: 'esnext',
       rollupOptions: {
         input: {
@@ -25,8 +29,21 @@ export default defineConfig(({ mode }) => {
       },
     },
     resolve: {
-      alias: { '#shared': resolve(import.meta.dirname, 'src/shared') },
+      alias: [
+        { find: '#shared', replacement: resolve(import.meta.dirname, 'src/shared') },
+        // Visit counts and support links stay out of the classroom build altogether.
+        ...(classroom ? [{ find: /^\.\/(analytics|support-links)\.js$/, replacement: resolve(import.meta.dirname, 'src/client/classroom-off.ts') }] : []),
+      ],
     },
+    plugins: classroom ? [{
+      name: 'classroom-build-is-clean',
+      generateBundle(_options: unknown, bundle: Record<string, { code?: string; source?: unknown }>) {
+        for (const [file, out] of Object.entries(bundle)) {
+          const found = /umami|stripe\.com|patreon|sentry/i.exec(String(out.code ?? out.source ?? ''));
+          if (found) throw new Error(`The classroom build must not contain "${found[0]}": ${file}`);
+        }
+      },
+    }] : [],
     server: {
       port: 5190,
       proxy: {

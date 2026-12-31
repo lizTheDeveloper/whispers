@@ -1,6 +1,8 @@
 import type { WsClient } from './ws-client.js';
 import type { ServerMessage } from '../shared/protocol.js';
-import { CONTENT_RATINGS, RATING_BLURB, ratingLabel, isContentRating, type ContentRating } from '../shared/rating.js';
+import { RATING_BLURB, ratingLabel, isContentRating, type ContentRating } from '../shared/rating.js';
+import { ratingsFor } from '../shared/folkfork-mode.js';
+import { folkforkMode } from './folkfork-mode.js';
 
 /**
  * The content rating on screen (round 20): a small badge every seat sees,
@@ -92,7 +94,7 @@ export function mountRatingControl(container: HTMLElement, ws: RatingSocket): HT
   const select = document.createElement('select');
   select.className = 'rating-select';
   select.setAttribute('aria-label', 'Content rating');
-  for (const r of CONTENT_RATINGS) {
+  for (const r of ratingsFor(folkforkMode())) {
     const opt = document.createElement('option');
     opt.value = r;
     opt.textContent = ratingLabel(r);

@@ -14,7 +14,8 @@ import { SENTENCE_SPLIT } from '../sentences.js';
 import { publicDisposition } from '../world-seed.js';
 import { seedLimitsForPrompt } from '../field-limits.js';
 import type Database from 'better-sqlite3';
-import { CONTENT_RATINGS, RATING_BLURB, ratingLabel, type ContentRating } from '../../shared/rating.js';
+import { RATING_BLURB, ratingLabel, type ContentRating } from '../../shared/rating.js';
+import { ratingCeiling, ratingsFor, type TableMode } from '../../shared/folkfork-mode.js';
 import type { CharacterDefinition, CharacterRelationship, TranscriptMessage, DiceResult, WorldSeed, TableRole } from '../../shared/types.js';
 import { shortName } from '../../shared/names.js';
 
@@ -550,12 +551,17 @@ export function setupToneRule(history: Array<{ role: string; content: string }>,
  * question about how intense the game should get. The model sets it only
  * through "contentRating", and never claims a rating it did not set.
  */
-export function setupRatingBlock(current: { rating: ContentRating; explicit: boolean }): string {
-  const levels = CONTENT_RATINGS.map(r => `"${r}" (${ratingLabel(r)}: ${RATING_BLURB[r]})`).join('; ');
+export function setupRatingBlock(current: { rating: ContentRating; explicit: boolean; mode?: TableMode | null }): string {
+  const levels = ratingsFor(current.mode ?? null).map(r => `"${r}" (${ratingLabel(r)}: ${RATING_BLURB[r]})`).join('; ');
   const ask = current.explicit
     ? ''
     : ' The host has not chosen one yet: somewhere natural in the conversation — once, in your own words, never as a form — ask how intense this should get, and offer the levels in plain words.';
-  return `\n\nCONTENT RATING: this table is rated ${ratingLabel(current.rating)} ${current.explicit ? '(the host chose it)' : '(a default — the host has not chosen)'}. The levels: ${levels}.${ask} When the host tells you how intense they want it, set "contentRating" to the matching level; otherwise leave "contentRating" null. Never say in "reply" that the rating is or will be a level unless you set "contentRating" to that level in this same reply, or it is already the current rating.`;
+  return `\n\nCONTENT RATING: this table is rated ${ratingLabel(current.rating)} ${current.mode ? '(set by the link it was started from)' : current.explicit ? '(the host chose it)' : '(a default — the host has not chosen)'}. The levels: ${levels}.${ask} When the host tells you how intense they want it, set "contentRating" to the matching level; otherwise leave "contentRating" null. Never say in "reply" that the rating is or will be a level unless you set "contentRating" to that level in this same reply, or it is already the current rating.${current.mode ? modeSetupRule(current.mode) : ''}`;
+}
+
+/** The setup chat at a table started from a classroom or kids link. */
+function modeSetupRule(mode: TableMode): string {
+  return ` This table was started from a link for ${mode === 'kids-ai' ? 'younger children' : 'a classroom'}: its rating can never go above ${ratingLabel(ratingCeiling(mode))}. Asked for more, say so kindly and carry on. The person writing may be a child: never ask for a real name, an age, a school, a place or anything else private, and if they offer it, carry on without using it.`;
 }
 
 const PLAYER_REFERENCE = /\b(players?|player[- ]characters?|PCs?|protagonists?|the party|party members?)\b/i;
@@ -1125,7 +1131,7 @@ IMPORTANT: "tie" and "success-with-cost" create the most interesting stories. A 
     /** A world is drafted and waiting on the host's card. */
     worldDrafted?: boolean;
     /** The table's content rating as it stands, and whether the host chose it (round 20). */
-    rating?: { rating: ContentRating; explicit: boolean };
+    rating?: { rating: ContentRating; explicit: boolean; mode?: TableMode | null };
   }): Promise<DmSetupReply> {
     const ruleContext = this.lookupRules(opts.systemId, 'setting tone genre campaign');
     const unmetBlock = opts.unmet.length > 0

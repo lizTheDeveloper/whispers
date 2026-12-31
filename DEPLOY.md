@@ -66,6 +66,9 @@ you've confirmed the site is healthy.
 
 ## Running a deploy
 
+The LLM relay (llm-token-proxy) must be at 0.9.0 or later before the classroom and kids links are used: until it is, those
+tables get no AI. Normal tables work with any version.
+
 ```bash
 ssh games
 cd /opt/whispers
@@ -130,7 +133,8 @@ Be honest about the gaps:
 
 Location: `/opt/whispers/backups/<UTC timestamp>.whispers.db`,
 `.whispers.db-wal`, `.whispers.db-shm`. The 14 most recent timestamps are
-kept; older ones are deleted automatically by `deploy.sh`.
+kept; older ones are deleted automatically by `deploy.sh`. A backup holds whatever classroom and kids tables were there when it
+was made, and keeps them after the server has deleted them.
 
 ## Rolling back by hand
 

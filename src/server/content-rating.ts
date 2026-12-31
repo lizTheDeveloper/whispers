@@ -6,12 +6,18 @@
  * player character is a child, else storybook — computed fresh, so a child
  * approved later still makes an unchosen table gentle. See
  * src/shared/rating.ts for what each level does.
+ *
+ * A table started from a classroom or kids link has a ceiling
+ * (shared/folkfork-mode.ts). It is applied here, both where a rating is
+ * stored and where it is read, so nothing that sets one can get past it.
  */
 import { redactLog } from './child-safety/sink.js';
 import type Database from 'better-sqlite3';
 import { childrenInParty, wantsGentlePeril, type PartyMember } from './agents/dm.js';
 import { defaultContentRating, parseContentRating, type ContentRating } from '../shared/rating.js';
 import type { CharacterDefinition } from '../shared/types.js';
+import { capRating } from '../shared/folkfork-mode.js';
+import { campaignMode } from './folkfork-mode.js';
 
 /** What the host said in the setup chat, as stored on the campaign (an unreadable chat says nothing). */
 export function hostSetupMessages(db: Database.Database, campaignId: string): string[] {
@@ -42,7 +48,7 @@ export function storedContentRating(db: Database.Database, campaignId: string): 
 
 /** The host's choice, on the campaign row (null clears it back to the default). */
 export function setStoredContentRating(db: Database.Database, campaignId: string, rating: ContentRating | null): void {
-  db.prepare("UPDATE campaigns SET content_rating = ?, updated_at = datetime('now') WHERE id = ?").run(rating, campaignId);
+  db.prepare("UPDATE campaigns SET content_rating = ?, updated_at = datetime('now') WHERE id = ?").run(rating && capRating(rating, campaignMode(db, campaignId)), campaignId);
 }
 
 /** The live (not revoked) party as the child check reads it. */
@@ -65,7 +71,7 @@ export function campaignChildPresent(db: Database.Database, campaignId: string):
 
 export interface TableRating {
   rating: ContentRating;
-  /** The host chose it (else it is the default). */
+  /** The host chose it, or the table's link settles it (else it is the default). */
   explicit: boolean;
   /** A player character is a child — the setting UI says so when the rating is above gentle. */
   childPresent: boolean;
@@ -79,11 +85,12 @@ export interface TableRating {
 export function tableRating(db: Database.Database, campaignId: string): TableRating {
   let childPresent = false;
   try { childPresent = campaignChildPresent(db, campaignId); } catch (e) { console.error('[rating] could not read the party:', e); }
+  const mode = campaignMode(db, campaignId);
   const stored = storedContentRating(db, campaignId);
-  if (stored) return { rating: stored, explicit: true, childPresent };
+  if (stored) return { rating: capRating(stored, mode), explicit: true, childPresent };
   let gentleAsked = false;
   try { gentleAsked = campaignWantsGentlePeril(db, campaignId); } catch (e) { console.error('[rating] could not read the table tone:', e); }
-  return { rating: defaultContentRating({ gentleAsked, childPresent }), explicit: false, childPresent };
+  return { rating: capRating(defaultContentRating({ gentleAsked, childPresent }), mode), explicit: mode !== null, childPresent };
 }
 
 const LEVEL = '(gentle|storybook|adventure|mature)';

@@ -13,9 +13,10 @@ export function getFreePort(): Promise<number> {
   });
 }
 
-export function connectWs(port: number): Promise<WebSocket> {
+/** `query`: what the page adds to its socket's address, e.g. '?mode=kids-ai'. */
+export function connectWs(port: number, query = ''): Promise<WebSocket> {
   return new Promise((resolve, reject) => {
-    const ws = new WebSocket(`ws://localhost:${port}/ws`);
+    const ws = new WebSocket(`ws://localhost:${port}/ws${query}`);
     ws.on('open', () => resolve(ws));
     ws.on('error', reject);
     setTimeout(() => reject(new Error('WS connect timeout')), 10_000);

@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import { enqueueEvidence, countSuppressed, ensureOutboxTables, type EvidenceBody, type EvidenceIdentifier, type KeyIdentity } from './outbox.js';
+import { holdForReview } from './hold.js';
 import { contentSha256, setSexualFloorHandler, type SexualFloorFlag } from './sink.js';
 
 /**
@@ -38,6 +39,8 @@ export interface SafetyScope {
   context?: () => ContextTurn[];
   /** For the reviewer: where this flag was raised. */
   where?: string;
+  /** Set by fileFlag when there was no table yet to hold (a flagged game or player name, on create or join). */
+  flaggedWithoutTable?: boolean;
 }
 
 const scope = new AsyncLocalStorage<SafetyScope>();
@@ -262,6 +265,10 @@ export function fileFlag(db: Database.Database, flag: SexualFloorFlag, opts: { i
   try {
     const s = opts.scope ?? scope.getStore();
     const now = opts.now ?? Date.now();
+    // First, so that a classroom or kids table is kept even if the case cannot be stored.
+    const table = s?.campaignId() ?? null;
+    if (table) holdForReview(db, table, now);
+    else if (s) s.flaggedWithoutTable = true;
     const body = buildEvidence(db, { flag, scope: s, isTest: opts.isTest, now });
     // The same text checked again (a re-check, a second draft) is the same
     // case: it neither files twice nor counts against the rate limit.

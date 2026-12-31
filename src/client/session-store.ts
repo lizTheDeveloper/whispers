@@ -1,4 +1,5 @@
 import type { GamePhase } from '../shared/types.js';
+import { folkforkMode } from './folkfork-mode.js';
 
 /**
  * Whispers has no accounts, so "the games you're in" lives in localStorage.
@@ -18,10 +19,12 @@ export interface StoredSession {
 
 const KEY = 'whispers:sessions:v1';
 const MAX_SESSIONS = 20;
+/** A classroom or kids page keeps its seats in the tab: gone when it closes, so the next pupil doesn't find them. */
+const storage = (): Storage => (folkforkMode() ? sessionStorage : localStorage);
 
 export function loadSessions(): StoredSession[] {
   try {
-    const raw = localStorage.getItem(KEY);
+    const raw = storage().getItem(KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
@@ -49,7 +52,7 @@ export function saveSession(session: StoredSession): void {
   try {
     const others = loadSessions().filter(s => !sameSeat(s, session.joinCode, session.role));
     const next = [session, ...others].slice(0, MAX_SESSIONS);
-    localStorage.setItem(KEY, JSON.stringify(next));
+    storage().setItem(KEY, JSON.stringify(next));
   } catch {
     // Private browsing / storage full — the in-page session still works, you
     // just won't be offered the game again next visit.
@@ -58,7 +61,7 @@ export function saveSession(session: StoredSession): void {
 
 export function removeSession(joinCode: string, role: StoredSession['role']): void {
   try {
-    localStorage.setItem(KEY, JSON.stringify(loadSessions().filter(s => !sameSeat(s, joinCode, role))));
+    storage().setItem(KEY, JSON.stringify(loadSessions().filter(s => !sameSeat(s, joinCode, role))));
   } catch { /* see saveSession */ }
 }
 

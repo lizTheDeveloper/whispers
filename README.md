@@ -86,7 +86,50 @@ Whispers inside a "web cabinet": campus loads `/whispers/?cabinet=campus` in an 
 `src/client/analytics.ts` counts visits in the studio's self-hosted Umami: the page view, `game_loaded`,
 `session_started {role, resumed}`, `game_start`, `scene_completed {scene}`, `game_completed`, `support_clicked` and
 `session_milestone {seconds}`. Whispers, chat, names, game names and join codes are never sent, and the address bar isn't
-either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children.
+either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children. The
+classroom and kids pages don't have it at all.
+
+## Classroom and kids links
+
+Links for teachers and parents. The server decides from the query; the normal game is unchanged.
+
+| Link | What it gives |
+|---|---|
+| `?mode=classroom`, `?mode=kids` (or `?classroom=true`, `?kids=1`) | A page saying Whispers isn't in this list. Those lists have no AI games. |
+| `?mode=classroom-ai` | Whispers, rated Storybook at most (the host may pick Gentle; a child character makes it Gentle). |
+| `?mode=kids-ai` | Whispers, rated Gentle, always. |
+
+- **The page** is a build of its own (`vite build --mode classroom`, in `dist/client-classroom`) with no visit counts and no
+  support links in its files. It goes out with `X-Folkfork-Mode`, `no-referrer`, `no-store`, and a Content-Security-Policy
+  that allows only its own files and the game's socket. There is no campus sign-in, and seats are kept in the tab
+  (`sessionStorage`), not on the computer.
+- **The table** keeps its mode on its row (`campaigns.folkfork_mode`). The rating ceiling is applied where a rating is stored
+  and where it is read (`src/server/content-rating.ts`), so no setting, chat message or rejoin gets past it. A table is only
+  played from the kind of link it was started from: a mode link refuses a normal table's code, and a normal page that is given
+  a classroom code is sent to the table's own page.
+- **Left out:** scene pictures, file uploads, hand-written DM instructions, The Trickster, D&D 5e, and the scenarios about
+  murder, war or (for kids) any of the four.
+- **Its AI calls are marked** with the mode and a random chat id made for that table (`folkforkMode`, `chatId`), so that the
+  LLM relay scans what is typed and what comes back, keeps it for seven days and traces it nowhere. The mark comes from the
+  table the work belongs to (`relayMark` in `src/server/folkfork-mode.ts`), not from each caller, and a call that can't be
+  tied to a table is not made while any of these tables exists. No other provider is ever called for them.
+- **The relay must be deployed first** (llm-token-proxy 0.9.0 or later). An older one ignores the mark and records the chat in
+  full, so before each marked call the server asks `GET /api/llm/providers` for `kidsChats: true`, and makes no call without it.
+- **No answer** (the relay refused, could not scan, or is down): the table gets one plain line. Refused by the safety scan,
+  the game also stops.
+- **Deleted:** every row of the table 15 minutes after the story ends, or after 24 hours with nothing happening
+  (`src/server/folkfork-mode.ts`); the database file is then written afresh, once nobody is playing, so that the words are not
+  left in its free space. Not covered: the child-safety records (with each seat's IP address, 90 days), backups of the
+  database, and what the LLM relay keeps.
+- **A safety flag keeps the table** (`src/server/child-safety/hold.ts`), whether this server raised it or the relay did, until a
+  person has reviewed it. `GET /whispers/api/internal/child-safety/held` lists these tables, without anything anyone wrote.
+  `POST …/held/<campaign or chat id>/review` with `{"outcome": "dismissed"}` lets it be deleted 90 days later;
+  `{"outcome": "confirmed"}` keeps it, and `DELETE …/held/<id>` works from a year after that. All three need
+  `Authorization: Bearer $CHILD_SAFETY_INGEST_TOKEN`. The evidence vault does not tell this server or the relay what was
+  decided: record it in each.
+- **Logs:** only the `[tag]` of a line is written for these tables, because the server's log quotes players and the story.
+
+In development Vite serves the normal page whatever the link says; use `npm run build && npm start` to see these.
 
 ## Running locally
 

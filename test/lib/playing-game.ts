@@ -64,8 +64,8 @@ export async function waitForPhase(q: MessageQueue, phase: string, timeoutMs = 3
 }
 
 /** A host-DM table with one approved player character, started and playing. */
-export async function startPlayingGame(port: number, name = 'Pause Test'): Promise<PlayingGame> {
-  const hostWs = await connectWs(port);
+export async function startPlayingGame(port: number, name = 'Pause Test', query = ''): Promise<PlayingGame> {
+  const hostWs = await connectWs(port, query);
   const host = seatOn(hostWs);
   sendMsg(hostWs, { type: 'create', name, dmPreset: 'chronicler', scenarioId: null, systemId: 'fate-core', houseRules: null });
   const hostJoined = await host.q.waitFor('room-joined', 10_000) as any;
@@ -73,7 +73,7 @@ export async function startPlayingGame(port: number, name = 'Pause Test'): Promi
   await host.q.waitFor('dm-chat-reply', 10_000);
   await finishWorldSetup(hostWs, host.q);
 
-  const playerWs = await connectWs(port);
+  const playerWs = await connectWs(port, query);
   const player = seatOn(playerWs);
   sendMsg(playerWs, { type: 'join', joinCode: hostJoined.joinCode, playerName: 'Wendy' });
   const playerJoined = await player.q.waitFor('room-joined', 10_000) as any;

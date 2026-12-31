@@ -27,6 +27,7 @@ import { castPronounLine, correctNpcPronouns, npcPronounBlock, seedNpcPronouns, 
 import { shortenSuggestion, lowerFirst, endSentence, npcPronounInNarration, askWhatHidingChip, hearThemOutChip } from './whisper-suggestions.js';
 import { PLAIN_PROSE_STYLE } from './agents/style.js';
 import { generateSceneImage, clearCampaignImageCache } from './image-gen.js';
+import { campaignMode } from './folkfork-mode.js';
 import { transcriptVisibleTo, storyLines } from './transcript-visibility.js';
 import type { Character, CharacterDefinition, CharacterState, TranscriptMessage, RoomState, WorldSeed } from '../shared/types.js';
 import type { PauseReason, ServerMessage } from '../shared/protocol.js';
@@ -676,6 +677,7 @@ export class GameLoop {
     setStoredContentRating(this.db, this.campaignId, rating);
     this.ratingCache = null;
     const now = this.tableRating();
+    rating = now.rating; // as stored: a classroom or kids table has a ceiling
     this.state.contentRating = rating;
     const line = ratingChangeLine(rating);
     this.addTranscript('system', `[${line} From here on, run the story at this rating.]`);
@@ -1947,7 +1949,8 @@ export class GameLoop {
         this.worldBible.markEntityKnown(this.campaignId, npcName);
       }
 
-      if (narration.narration) generateSceneImage(this.campaignId, narration.currentLocationName, narration.narration)
+      // No pictures at a classroom or kids table: nothing checks them, and they come from another company.
+      if (narration.narration && !campaignMode(this.db, this.campaignId)) generateSceneImage(this.campaignId, narration.currentLocationName, narration.narration)
         .then(result => {
           if (result.imageUrl) {
             this.broadcastFn({ type: 'scene-image', imageUrl: result.imageUrl, locationName: narration.currentLocationName });

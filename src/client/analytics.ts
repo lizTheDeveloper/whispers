@@ -6,8 +6,11 @@
  * address bar holds the join code; every event goes out with the fixed path below instead.
  *
  * Runs only on the studio's play domains. Off for Global Privacy Control and for
- * anyone another game on this domain has recorded as a child.
+ * anyone another game on this domain has recorded as a child. The classroom and
+ * kids pages don't have this file at all (vite.config.ts).
  */
+import { folkforkMode } from './folkfork-mode.js';
+
 const SITE = '0afa8101-69f6-469e-b6ff-bf91a46beb0b';
 const PATH = '/whispers/';
 const PLAY_DOMAINS = /(^|\.)(multiversegames\.ai|multiversestudios\.xyz)$/;
@@ -71,7 +74,7 @@ export function startAnalytics(loaded?: Data): void {
   try {
     const { hostname, search, origin } = location;
     const optedOut = (navigator as { globalPrivacyControl?: boolean }).globalPrivacyControl;
-    if (on || !PLAY_DOMAINS.test(hostname) || optedOut || knownChild()) return;
+    if (on || !PLAY_DOMAINS.test(hostname) || optedOut || knownChild() || folkforkMode()) return;
     on = true;
     waiting = [[null, undefined]]; // the page view
 

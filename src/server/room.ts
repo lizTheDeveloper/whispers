@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type Database from 'better-sqlite3';
 import type { Campaign, CharacterDefinition, TableRole } from '../shared/types.js';
 import type { PauseReason } from '../shared/protocol.js';
+import { isTableMode, type TableMode } from '../shared/folkfork-mode.js';
 
 function generateJoinCode(): string {
   const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -11,7 +12,7 @@ function generateJoinCode(): string {
 
 export function createRoom(
   db: Database.Database,
-  opts: { name: string; dmPreset: string; systemId: string; scenarioId?: string; houseRules?: string; hostUserId?: string }
+  opts: { name: string; dmPreset: string; systemId: string; scenarioId?: string; houseRules?: string; hostUserId?: string; folkforkMode?: TableMode | null }
 ): { campaignId: string; joinCode: string } {
   const id = randomBytes(16).toString('hex');
   let joinCode!: string;
@@ -22,6 +23,7 @@ export function createRoom(
         INSERT INTO campaigns (id, join_code, name, dm_preset, scenario_id, system_id, host_user_id, house_rules)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, joinCode, opts.name, opts.dmPreset, opts.scenarioId ?? null, opts.systemId, opts.hostUserId ?? null, opts.houseRules ?? null);
+      if (opts.folkforkMode) db.prepare('UPDATE campaigns SET folkfork_mode = ?, folkfork_chat_id = ? WHERE id = ?').run(opts.folkforkMode, randomBytes(16).toString('hex'), id);
       return { campaignId: id, joinCode };
     } catch (e: unknown) {
       if (e instanceof Error && 'code' in e && (e as any).code === 'SQLITE_CONSTRAINT_UNIQUE') continue;
@@ -47,6 +49,7 @@ export function joinRoom(db: Database.Database, joinCode: string): Campaign | nu
     dmCustomPrompt: row.dm_custom_prompt ?? null,
     phase: row.phase ?? 'lobby',
     hostTableRole: row.host_table_role ?? null,
+    folkforkMode: isTableMode(row.folkfork_mode) ? row.folkfork_mode : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
