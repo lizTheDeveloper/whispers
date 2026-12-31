@@ -18,7 +18,7 @@ Multiplayer agentic TTRPG. AI agents play characters, humans whisper to influenc
 - Game state checkpointed after every turn for crash recovery.
 - Transcript compacts automatically at 35 messages — triggers fact extraction mid-scene, replaces old messages with a summary. No session token limit.
 - Scene pacing: 3-act structure (I=setup, II=confrontation, III=resolution at scene 4+, finale at scene 5+). Server hard-caps scenes at 10 rounds. Minimum 2 rounds per scene (3 for finale).
-- LLM calls: POST to LLM_PROXY_URL/api/llm/think with X-Game: whispers header.
+- LLM calls: POST to LLM_PROXY_URL/api/llm/think with X-Game: whispers header, only through `agents/llm-client.ts`. It marks the calls of classroom and kids tables (README, "Classroom and kids links"); a second way to an AI would let them out unmarked. Work started outside a socket message or the game loop must run in `runInSafetyScope` with its campaign id.
 
 ## Commands
 - `npm run dev` — run client + server in dev mode

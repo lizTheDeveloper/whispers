@@ -351,11 +351,19 @@ export function chatTemplateViolation(body: string): string | null {
 /** Every request the stub refused as the live chat template would, across every harness in this process. */
 export const templateViolations: Array<{ body: string; violation: string }> = [];
 
+/** How the stub relay treats marked calls (folkfork-relay.test.ts changes these). */
+export const llmStub: { providers: Record<string, unknown>; answerMarked: number } = { providers: { kidsChats: true }, answerMarked: 200 };
+
 function startLlmStub(): Promise<{ server: Server; url: string; receivedBodies: string[] }> {
   return new Promise((resolve) => {
     const receivedBodies: string[] = [];
     const consumedSlowTokens = new Set<string>();
     const server = createHttpServer((req, res) => {
+      if (req.url === '/api/llm/providers') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ available: true, ...llmStub.providers }));
+        return;
+      }
       let body = '';
       req.on('data', (c) => { body += c; });
       req.on('end', () => {
@@ -366,6 +374,13 @@ function startLlmStub(): Promise<{ server: Server; url: string; receivedBodies: 
         // message anywhere but first. The stub refuses the same requests
         // with the same 400, so a call site that sends one fails here the
         // way it fails live, instead of getting a canned reply.
+        // The relay repeats a classroom or kids table's mark (llm-token-proxy 0.9.0).
+        const { folkforkMode } = JSON.parse(body) as { folkforkMode?: string };
+        if (folkforkMode && llmStub.answerMarked !== 200) {
+          res.writeHead(llmStub.answerMarked, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: llmStub.answerMarked === 400 ? 'content_refused' : 'unavailable', folkforkMode }));
+          return;
+        }
         const violation = chatTemplateViolation(body);
         if (violation) {
           templateViolations.push({ body, violation });
@@ -509,7 +524,7 @@ function startLlmStub(): Promise<{ server: Server; url: string; receivedBodies: 
         // test any time.
         const respond = () => {
           res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ text }));
+          res.end(JSON.stringify({ text, ...(folkforkMode ? { folkforkMode } : {}) }));
         };
         if (body.includes('RACE_DELAY_TRIGGER')) {
           setTimeout(respond, 600);

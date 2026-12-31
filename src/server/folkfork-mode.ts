@@ -1,6 +1,8 @@
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import type Database from 'better-sqlite3';
 import { currentSafetyScope } from './child-safety/reporter.js';
+import { dismissedCutoff } from './child-safety/hold.js';
+import { KidsRelayError, type RelayMark } from './agents/llm-client.js';
 import { MODE_PRESETS, MODE_SYSTEM, isTableMode, modeOf, modeScenarios, type FolkforkMode, type TableMode } from '../shared/folkfork-mode.js';
 import type { ClientMessage } from '../shared/protocol.js';
 
@@ -112,6 +114,34 @@ export function campaignMode(db: Database.Database, campaignId: string): TableMo
   return isTableMode(row?.folkfork_mode) ? row.folkfork_mode : null;
 }
 
+// ─── Its calls to the AI ────────────────────────────────────────────────────
+
+/**
+ * The mark every AI call of a classroom or kids table carries, so that the LLM
+ * relay scans it, keeps it seven days and traces it nowhere. The table is the
+ * one the work in hand belongs to (the scope every socket message and the game
+ * loop run in), so no caller can forget it. Null: a normal table's call.
+ *
+ * When there is no telling whose call it is and there are mode tables it could
+ * be from, it throws: the call is not made. It must never go out unmarked.
+ */
+export function relayMark(db: Database.Database): RelayMark | null {
+  const stop = (why: string): never => {
+    console.error(`[child-safety] an AI call was stopped: ${why}`);
+    throw new KidsRelayError(why);
+  };
+  const campaignId = currentSafetyScope()?.campaignId() ?? null;
+  if (!campaignId) {
+    const any = db.prepare('SELECT 1 FROM campaigns WHERE folkfork_mode IS NOT NULL LIMIT 1').get();
+    return any ? stop('it belongs to no table, and could be from a classroom or kids one') : null;
+  }
+  const row = db.prepare('SELECT folkfork_mode AS mode, folkfork_chat_id AS chatId FROM campaigns WHERE id = ?').get(campaignId) as { mode: string | null; chatId: string | null } | undefined;
+  if (!row) return stop('its table has been deleted');
+  if (row.mode === null) return null;
+  if (!isTableMode(row.mode) || !row.chatId) return stop('its table has a mode that is not known, or no chat id');
+  return { campaignId, folkforkMode: row.mode, chatId: row.chatId };
+}
+
 // ─── Deleting it ────────────────────────────────────────────────────────────
 
 /** After the story ends: long enough to read the last page and refresh it. */
@@ -121,12 +151,15 @@ export const IDLE_KEEP_MS = 24 * 60 * 60_000;
 
 /**
  * The mode tables whose time is up. A restart stamps updated_at on every table
- * in play (pauseInterruptedGames), so for those only real activity counts.
+ * in play (pauseInterruptedGames), so for those only real activity counts. One
+ * with a safety flag waits for its review first (child-safety/hold.ts).
  */
 export function modeTablesToClear(db: Database.Database, now = Date.now()): Array<{ id: string; joinCode: string }> {
   return db.prepare(`
     SELECT id, join_code AS joinCode FROM campaigns c
-    WHERE folkfork_mode IS NOT NULL AND (
+    WHERE folkfork_mode IS NOT NULL
+    AND (safety_held_at IS NULL OR (safety_outcome = 'dismissed' AND safety_reviewed_at <= ?))
+    AND (
       (phase = 'ended' AND updated_at < datetime(?, 'unixepoch'))
       OR MAX(
         created_at,
@@ -137,7 +170,7 @@ export function modeTablesToClear(db: Database.Database, now = Date.now()): Arra
         COALESCE((SELECT MAX(created_at) FROM replay_log WHERE campaign_id = c.id), '')
       ) < datetime(?, 'unixepoch')
     )
-  `).all(Math.floor((now - ENDED_KEEP_MS) / 1000), Math.floor((now - IDLE_KEEP_MS) / 1000)) as Array<{ id: string; joinCode: string }>;
+  `).all(dismissedCutoff(now), Math.floor((now - ENDED_KEEP_MS) / 1000), Math.floor((now - IDLE_KEEP_MS) / 1000)) as Array<{ id: string; joinCode: string }>;
 }
 
 /**

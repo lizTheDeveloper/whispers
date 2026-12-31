@@ -339,6 +339,11 @@ export function migrate(db: Database.Database): void {
   if (!colNames.has('folkfork_mode')) {
     db.exec('ALTER TABLE campaigns ADD COLUMN folkfork_mode TEXT');
   }
+  // Those tables only: the random id the LLM relay knows the table's chats by,
+  // and the hold a safety flag puts on the table (child-safety/hold.ts).
+  for (const [column, type] of [['folkfork_chat_id', 'TEXT'], ['safety_held_at', 'INTEGER'], ['safety_outcome', 'TEXT'], ['safety_reviewed_at', 'INTEGER']]) {
+    if (!colNames.has(column!)) db.exec(`ALTER TABLE campaigns ADD COLUMN ${column} ${type}`);
+  }
 
   // The interview's sheet-so-far: every field the player has stated, kept
   // across turns. `definition` stays the finished sheet only, since it is what

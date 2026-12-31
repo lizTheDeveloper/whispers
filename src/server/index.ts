@@ -46,11 +46,13 @@ import type { ClientMessage, ServerMessage } from '../shared/protocol.js';
 import { requestClientIp } from './child-safety/trusted-ip.js';
 import { installLogRedaction } from './child-safety/sink.js';
 import { startOutbox, deliverDue, outboxConfigFromEnv } from './child-safety/outbox.js';
-import { ensureChildSafetyTables, installChildSafetyReporter, runInSafetyScope, recordSeatIp, purgeIpLog, fileFlag, type ContextTurn } from './child-safety/reporter.js';
+import { ensureChildSafetyTables, installChildSafetyReporter, runInSafetyScope, recordSeatIp, purgeIpLog, fileFlag, type ContextTurn, type SafetyScope } from './child-safety/reporter.js';
+import { heldTable, heldTables, holdForReview, mayDeleteByHand, reviewHeldTable } from './child-safety/hold.js';
+import { setKidsRelay } from './agents/llm-client.js';
 import { floorBackstop } from './safety-floor.js';
 import { cabinetFraming } from './framing.js';
 import { modeOf, capRating, isTableMode, ratingCeiling, type TableMode } from '../shared/folkfork-mode.js';
-import { CLASSROOM_ASSETS, campaignMode, createForMode, deleteCampaign, modePages, modeTablesToClear, quietModeTableLogs } from './folkfork-mode.js';
+import { CLASSROOM_ASSETS, campaignMode, createForMode, deleteCampaign, modePages, modeTablesToClear, quietModeTableLogs, relayMark } from './folkfork-mode.js';
 import { verifyCampusPass } from './campus-pass.js';
 import { createCampusIdentity, lookupCampusIdentity, setSessionCampusSub, makeRateLimiter, type CampusIdentity } from './campus-identity.js';
 import { timingSafeEqual } from 'node:crypto';
@@ -147,6 +149,30 @@ app.post('/api/internal/child-safety/synthetic', async (req, res) => {
     db.prepare('DELETE FROM campaign_sessions WHERE campaign_id = ?').run(campaignId);
     db.prepare('DELETE FROM campaigns WHERE id = ?').run(campaignId);
   }
+});
+
+// ─── Classroom and kids tables with a safety flag ──────────────────────────
+// Kept until a person has reviewed the flag (child-safety/hold.ts), and the
+// outcome is recorded here. Same token as the hook above. `:id` is the
+// campaign id (the vault's `whispers:<id>`) or the chat id the LLM relay has.
+app.use('/api/internal/child-safety/held', (req, res, next) => {
+  if (!bearerIs(req.headers.authorization, process.env.CHILD_SAFETY_INGEST_TOKEN)) { res.status(401).json({ error: 'Unauthorized' }); return; }
+  next();
+});
+app.get('/api/internal/child-safety/held', (_req, res) => { res.json(heldTables(getDb())); });
+app.post('/api/internal/child-safety/held/:id/review', (req, res) => {
+  const outcome = (req.body as { outcome?: unknown } | undefined)?.outcome;
+  if (outcome !== 'dismissed' && outcome !== 'confirmed') { res.status(400).json({ error: 'outcome must be dismissed or confirmed' }); return; }
+  const table = heldTable(getDb(), req.params.id);
+  if (!table) { res.status(404).json({ error: 'not found' }); return; }
+  if (!reviewHeldTable(getDb(), table.campaignId, outcome)) { res.status(409).json({ error: 'already reviewed' }); return; }
+  res.json(heldTable(getDb(), table.campaignId));
+});
+app.delete('/api/internal/child-safety/held/:id', (req, res) => {
+  const table = heldTable(getDb(), req.params.id);
+  if (!table || !mayDeleteByHand(table)) { res.status(409).json({ error: 'only a confirmed table, a year after its review, can be deleted' }); return; }
+  clearModeTable({ id: table.campaignId, joinCode: table.joinCode });
+  res.json({ ok: true });
 });
 
 // ─── Web cabinets: campus launch pass → identity token ─────────────────────
@@ -776,6 +802,29 @@ async function sendWorldIntroduction(ws: WebSocket, campaign: import('../shared/
   }
 }
 
+/** When each classroom or kids table was last told that no answer came: once a minute is enough. */
+const toldNoAnswer = new Map<string, number>();
+// Every AI call goes through this (agents/llm-client.ts). No answer: the table
+// gets one plain line, whichever call it was. Refused by the relay's safety
+// scan: the table is held for review and stops, since the flagged words are in
+// everything it would send next.
+setKidsRelay({
+  mark: () => relayMark(getDb()),
+  unanswered: ({ campaignId }, refused) => {
+    const db = getDb();
+    if (refused) holdForReview(db, campaignId);
+    const jc = (db.prepare('SELECT join_code FROM campaigns WHERE id = ?').get(campaignId) as { join_code: string } | undefined)?.join_code;
+    if (!jc) return;
+    if (refused) gameLoops.get(jc)?.pause('host');
+    if (Date.now() - (toldNoAnswer.get(`${jc}:${refused}`) ?? 0) < 60_000) return;
+    toldNoAnswer.set(`${jc}:${refused}`, Date.now());
+    broadcast(jc, { type: 'error', message: refused ? 'The storyteller can’t go on with this story. Please start a new one from your link.' : 'The storyteller can’t answer right now. Please try again in a little while.' });
+  },
+});
+
+/** Rows have been deleted, and what they said may still be in the free space of the database file. */
+let leftovers = false;
+
 /** Drops a classroom or kids table whose time is up: whatever still runs, then every row. */
 function clearModeTable({ id, joinCode: jc }: { id: string; joinCode: string }): void {
   gameLoops.get(jc)?.stop();
@@ -786,7 +835,9 @@ function clearModeTable({ id, joinCode: jc }: { id: string; joinCode: string }):
   broadcast(jc, { type: 'error', message: 'This game has been cleared away. Start a new one from your link.' });
   rooms.delete(jc);
   lastRatingSent.delete(jc);
+  for (const refused of [true, false]) toldNoAnswer.delete(`${jc}:${refused}`);
   deleteCampaign(getDb(), id);
+  leftovers = true;
 }
 
 export function clearOldModeTables(now = Date.now()): number {
@@ -796,6 +847,15 @@ export function clearOldModeTables(now = Date.now()): number {
     try { clearModeTable(table); cleared++; } catch (e) { console.error('[modes] could not clear a table:', e instanceof Error ? e.message : e); }
   }
   if (cleared > 0) console.log(`[modes] cleared ${cleared} classroom or kids table(s)`);
+  // Writing the file afresh is what takes the words out of it. The whole server
+  // waits meanwhile, so it is done when nobody is playing.
+  if (leftovers && rooms.size === 0) {
+    try {
+      getDb().exec('VACUUM');
+      getDb().pragma('wal_checkpoint(TRUNCATE)');
+      leftovers = false;
+    } catch (e) { console.error('[modes] could not write the database afresh:', e instanceof Error ? e.message : e); }
+  }
   return cleared;
 }
 if (!process.env.VITEST) {
@@ -838,14 +898,15 @@ wss.on('connection', (ws, req) => {
     // Everything this message causes runs in this seat's child-safety scope:
     // a floor flag raised while handling it is attributed to this seat, with
     // this request's IP and user agent.
-    return runInSafetyScope({
+    const seatScope: SafetyScope = {
       campaignId: currentCampaignId,
       seatToken: () => currentPlayer?.sessionToken ?? null,
       requestIp: clientIpAddr,
       userAgent,
       context: seatContext,
       where: `${msg?.type ?? 'unknown'} message`,
-    }, async () => {
+    };
+    return runInSafetyScope(seatScope, async () => {
       noteSeatIp(String(msg?.type ?? 'message'));
       // The player's own words are checked for the floor's sexual criterion
       // too (deterministic pass only), in full; a hit is filed with this seat
@@ -862,6 +923,9 @@ wss.on('connection', (ws, req) => {
         await handleMessage(msg);
       } finally {
         noteSeatIp(String(msg?.type ?? 'message'));
+        // The words that opened or joined this table were flagged before it was theirs.
+        const table = seatScope.flaggedWithoutTable ? currentCampaignId() : null;
+        if (table) holdForReview(db, table);
       }
     });
   });

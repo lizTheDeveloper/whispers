@@ -23,7 +23,7 @@ export function createRoom(
         INSERT INTO campaigns (id, join_code, name, dm_preset, scenario_id, system_id, host_user_id, house_rules)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       `).run(id, joinCode, opts.name, opts.dmPreset, opts.scenarioId ?? null, opts.systemId, opts.hostUserId ?? null, opts.houseRules ?? null);
-      if (opts.folkforkMode) db.prepare('UPDATE campaigns SET folkfork_mode = ? WHERE id = ?').run(opts.folkforkMode, id);
+      if (opts.folkforkMode) db.prepare('UPDATE campaigns SET folkfork_mode = ?, folkfork_chat_id = ? WHERE id = ?').run(opts.folkforkMode, randomBytes(16).toString('hex'), id);
       return { campaignId: id, joinCode };
     } catch (e: unknown) {
       if (e instanceof Error && 'code' in e && (e as any).code === 'SQLITE_CONSTRAINT_UNIQUE') continue;

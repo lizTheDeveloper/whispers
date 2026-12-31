@@ -100,6 +100,32 @@ function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
   });
 }
 
+// ─── Classroom and kids tables ──────────────────────────────────────────────
+
+/** An AI call of a classroom or kids table that was not made, or not answered. Never retried. */
+export class KidsRelayError extends Error {
+  constructor(why: string) { super(why); this.name = 'KidsRelayError'; }
+}
+
+/** What marks a call for the relay. The campaign id stays here; only the other two are sent. */
+export interface RelayMark { campaignId: string; folkforkMode: string; chatId: string }
+
+/** Set by the server (index.ts). `mark` is asked before every request, and throws rather than guess. */
+export interface KidsRelay {
+  mark(): RelayMark | null;
+  /** No answer came. `refused`: the relay's safety scan refused it. */
+  unanswered(mark: RelayMark, refused: boolean): void;
+}
+let kidsRelay: KidsRelay | null = null;
+export function setKidsRelay(relay: KidsRelay | null): void { kidsRelay = relay; }
+
+/** Before each marked call: an older relay ignores the mark, and would trace the chat in full. */
+async function relayTakesMarks(signal: AbortSignal): Promise<void> {
+  const res = await fetch(`${LLM_PROXY_URL}/api/llm/providers`, { signal });
+  const says = res.ok ? await res.json() as { kidsChats?: unknown } : null;
+  if (says?.kidsChats !== true) throw new KidsRelayError('the LLM relay does not take classroom and kids chats (it must be 0.9.0 or later, with its scanner on)');
+}
+
 type CallLlmResult<S> = S extends z.ZodTypeAny ? z.output<S> : string;
 
 /**
@@ -363,7 +389,11 @@ async function requestCompletion(opts: {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), opts.timeout);
   const requestSignal = signal ? AbortSignal.any([controller.signal, signal]) : controller.signal;
+  let mark: RelayMark | null = null;
+  let refused = false;
   try {
+    mark = kidsRelay?.mark() ?? null;
+    if (mark) await relayTakesMarks(requestSignal);
     const response = await fetchWithRetry(`${LLM_PROXY_URL}/api/llm/think`, {
       method: 'POST',
       headers: {
@@ -378,17 +408,24 @@ async function requestCompletion(opts: {
         ...(opts.frequencyPenalty !== undefined ? { frequency_penalty: opts.frequencyPenalty } : {}),
         ...(opts.presencePenalty !== undefined ? { presence_penalty: opts.presencePenalty } : {}),
         ...(opts.noThink ? { injectNoThink: true } : {}),
+        ...(mark ? { folkforkMode: mark.folkforkMode, chatId: mark.chatId } : {}),
       }),
       signal: requestSignal,
     });
 
+    if (mark && response.status === 400) {
+      refused = ((await response.json().catch(() => null)) as { error?: unknown } | null)?.error === 'content_refused';
+      throw new KidsRelayError(refused ? 'the relay refused it' : 'LLM proxy returned 400');
+    }
     if (!response.ok) throw new Error(`LLM proxy returned ${response.status}`);
 
     const data = await response.json();
+    if (mark && data?.folkforkMode !== mark.folkforkMode) throw new KidsRelayError('the LLM relay did not say it took the mark');
     const raw: string = (data?.text?.trim() ?? data?.choices?.[0]?.message?.content?.trim() ?? '') as string;
     return { text: cleanReplyText(raw), finishReason: extractFinishReason(data) };
   } catch (e) {
     if (signal?.aborted) throw new LlmAbortError();
+    if (mark) kidsRelay?.unanswered(mark, refused);
     throw e;
   } finally {
     clearTimeout(timer);
@@ -486,7 +523,7 @@ export async function callLlm<S extends z.ZodType | undefined = undefined>(
     } catch (e) {
       // Checked first: a cancelled call must not burn its remaining retries.
       if (signal?.aborted || isLlmAbort(e)) throw new LlmAbortError();
-      if (!canRetry) throw e;
+      if (!canRetry || e instanceof KidsRelayError) throw e;
       if (!lastBadResponse) lastBadResponse = String(e);
     }
   }
