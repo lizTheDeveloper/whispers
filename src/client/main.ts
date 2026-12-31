@@ -11,6 +11,7 @@ import { renderKey, screenFor, screenName } from './render-key.js';
 import { trackContentRating } from './content-rating.js';
 import { CampusCabinet, setActiveCabinet } from './campus-cabinet.js';
 import { startAnalytics, track, trackOnce, knownChild } from './analytics.js';
+import { countNewPlayer } from './new-player.js';
 import { mountBugReport } from './folkfork-bug-report.js';
 import { VERSION } from '../shared/version.js';
 import type { GamePhase, TableRole } from '../shared/types.js';
@@ -171,6 +172,9 @@ ws.on('error', (msg) => {
     renderLobby(root, ws);
   }
 });
+
+// How far a new player gets. After the handlers above, so a seat is counted before its first step.
+countNewPlayer(ws, root);
 
 async function init() {
   await connectFirst(root, ws);

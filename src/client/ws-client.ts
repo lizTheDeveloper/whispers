@@ -11,12 +11,14 @@ export function withCampusIdentity(msg: ClientMessage, identity: string | null):
 
 type MessageHandler = (msg: ServerMessage) => void;
 type StatusHandler = (connected: boolean) => void;
+type SendHandler = (type: ClientMessage['type']) => void;
 
 export class WsClient {
   private ws: WebSocket | null = null;
   private handlers = new Map<string, Set<MessageHandler>>();
   private globalHandlers = new Set<MessageHandler>();
   private statusHandlers = new Set<StatusHandler>();
+  private sendHandlers = new Set<SendHandler>();
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private reconnectDelay = 1000;
   private maxReconnectDelay = 10000;
@@ -95,6 +97,9 @@ export class WsClient {
       return;
     }
     this.ws.send(JSON.stringify(withCampusIdentity(msg, this.campusIdentity())));
+    this.sendHandlers.forEach(h => {
+      try { h(msg.type); } catch (e) { console.error('[ws] send handler failed for', msg.type, e); }
+    });
   }
 
   on(type: string, handler: MessageHandler): void {
@@ -104,6 +109,11 @@ export class WsClient {
 
   onAny(handler: MessageHandler): void {
     this.globalHandlers.add(handler);
+  }
+
+  /** Hears the kind of each message that went out, never the message itself. */
+  onSend(handler: SendHandler): void {
+    this.sendHandlers.add(handler);
   }
 
   onStatus(handler: StatusHandler): void {

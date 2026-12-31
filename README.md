@@ -88,6 +88,26 @@ Whispers inside a "web cabinet": campus loads `/whispers/?cabinet=campus` in an 
 `session_milestone {seconds}`. Whispers, chat, names, game names and join codes are never sent, and the address bar isn't
 either. It runs only on the studio's play domains, and stays off for Global Privacy Control and known children.
 
+The first ten minutes, in order (`src/client/new-player.ts`). Each is sent once per page load, and says only that the step
+was reached. The last step a visit sent is where that person stopped.
+
+| Step | Event |
+|---|---|
+| The page is up | `game_loaded` |
+| Took a seat: made a game or joined one | `session_started {role, resumed}` |
+| Host only: sent the first message to the DM | `onboarding_step {step: setup_begun}` |
+| Host only: accepted a world, so the table is open | `world_ready` |
+| **Character screen opened (the first goal starts)** | `mission_started {mission: character}` |
+| Typed or picked something there: talking, the form or pasting | `onboarding_step {step: character_tried}` |
+| Talking only: the DM offered a finished sheet | `onboarding_step {step: character_sheet}` |
+| Sent the character for approval | `onboarding_step {step: character_sent}` |
+| **The character is at the table (the first goal ends)** | `mission_completed {mission: character}` |
+| The host started play | `game_start` |
+| The table took a first whisper | `onboarding_step {step: first_whisper}` |
+| **The first scene ended** | `scene_completed {scene: 1}` |
+
+A host who runs the game makes no character, so goes from `world_ready` to `game_start`. There are no accounts to sign up for.
+
 ## Bug and error reports
 
 - **Report a bug** is in the footer of every screen (`src/client/folkfork-bug-report.js`). It goes to the studio's feedback
