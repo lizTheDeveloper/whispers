@@ -1,6 +1,6 @@
 {
   "name": "@multiverse-studios/whispers",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "type": "module",
   "private": true,
   "license": "AGPL-3.0",
@@ -8,7 +8,7 @@
     "dev": "concurrently \"vite\" \"npm:dev:server\"",
     "dev:server": "tsx watch --env-file-if-exists=.env src/server/index.ts",
     "dev:client": "vite",
-    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json",
+    "build": "tsc --noEmit && vite build && tsc -p tsconfig.server.json && cp src/shared/folkfork-errors.js dist/server/shared/",
     "test": "vitest",
     "test:run": "vitest run",
     "start": "node dist/server/server/index.js"

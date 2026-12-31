@@ -37,3 +37,10 @@ export function screenFor(owner: boolean, tableRole: TableRole | null, phase: Ga
   if (!owner && phase === 'lobby') return 'waiting-room';
   return 'character-creator';
 }
+
+const SCREENS: readonly ClientScreen[] = ['game-view', 'dm-lobby', 'waiting-room', 'character-creator'];
+
+/** The fixed name of what is mounted (`screen:JOINCODE`, or null before a game), for a bug report. Never the code. */
+export function screenName(mounted: string | null): ClientScreen | 'lobby' {
+  return SCREENS.find((s) => s === mounted?.split(':')[0]) ?? 'lobby';
+}

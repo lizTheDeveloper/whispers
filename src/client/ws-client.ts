@@ -1,3 +1,5 @@
+import { reportError } from '../shared/folkfork-errors.js';
+import { errorWithoutWords } from '../shared/error-without-words.js';
 import type { ClientMessage, ServerMessage } from '../shared/protocol.js';
 
 /** Web cabinets: the campus identity rides on create, join and rejoin (only). */
@@ -65,10 +67,10 @@ export class WsClient {
         // A throwing handler must not starve the handlers registered after
         // it — Set.forEach propagates exceptions and aborts iteration.
         this.handlers.get(msg.type)?.forEach(h => {
-          try { h(msg); } catch (e) { console.error('[ws] handler failed for', msg.type, e); }
+          try { h(msg); } catch (e) { console.error('[ws] handler failed for', msg.type, e); reportError(errorWithoutWords(e)); }
         });
         this.globalHandlers.forEach(h => {
-          try { h(msg); } catch (e) { console.error('[ws] handler failed for', msg.type, e); }
+          try { h(msg); } catch (e) { console.error('[ws] handler failed for', msg.type, e); reportError(errorWithoutWords(e)); }
         });
       };
       this.ws.onclose = () => {
