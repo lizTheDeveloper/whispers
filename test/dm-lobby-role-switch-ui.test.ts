@@ -32,6 +32,7 @@ class FakeWs {
   }
   onAny(): void {}
   onStatus(): void {}
+  onSend(): void {}
   off(): void {}
   emit(msg: ServerMessage): void {
     for (const h of this.handlers.get(msg.type) ?? []) h(msg);
